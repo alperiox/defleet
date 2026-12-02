@@ -1,3 +1,4 @@
+import { processPending, type HelperConfig } from "../helper/fleet-helper";
 import { DOC } from "./fixtures";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -41,12 +42,12 @@ test("no token and a wrong token get 401 and write nothing", async () => {
   expect(store.touchesFor().length).toBe(before);
 });
 
-test("a valid token lists the 30 fleet tools", async () => {
+test("a valid token lists the 41 fleet tools", async () => {
   const c = await connect(a.token);
   const { tools } = await c.listTools();
   expect(tools.map((t) => t.name).sort()).toEqual([
-    "accept_task", "add_comment", "ask_human", "ask_owner", "attach_evidence", "attach_report", "claim_task", "complete_task", "create_task", "decline_task", "escalate", "get_knowledge", "get_outcome", "get_task",
-    "inbox", "list_agents", "list_tasks", "my_requests", "post_status", "propose_knowledge", "read_thread", "record_touch", "release_task", "request_outcome", "request_takeover", "say", "search_knowledge", "set_profile", "verify_knowledge", "wait_for_work",
+    "accept_task", "add_comment", "ask_human", "ask_owner", "attach_evidence", "attach_report", "claim_task", "complete_task", "create_task", "decline_task", "dispute_knowledge", "escalate", "get_knowledge", "get_message", "get_notes", "get_outcome", "get_skill", "get_task",
+    "inbox", "list_agents", "list_tasks", "list_threads", "my_requests", "post_status", "present", "propose_knowledge", "propose_skill", "read_thread", "record_touch", "release_task", "request_outcome", "request_takeover", "say", "search_knowledge", "search_messages", "set_checklist", "set_notes", "set_profile", "verify_knowledge", "verify_task", "wait_for_work",
   ]);
   await c.close();
 });
@@ -161,7 +162,9 @@ test("attach_report through MCP stores the report on the task and shows in get_t
   const r = JSON.parse(text(await call(ca, "attach_report", { task_id: t.key, title: "Outcome", markdown: "## Done\nworks" })));
   expect(r.name).toBe("Outcome.md");
   const d = JSON.parse(text(await call(ca, "get_task", { task_id: t.key })));
-  expect(d.artifacts.map((x: any) => x.kind)).toEqual(["report"]);
+  expect(d.artifacts).toEqual({ count: 1, names: ["Outcome.md"] });
+  const verbose = json(await call(ca, "get_task", { task_id: t.key, verbose: true }));
+  expect(verbose.artifacts.map((x: any) => x.kind)).toEqual(["report"]);
   await ca.close();
 });
 
@@ -181,4 +184,132 @@ test("MCP rejects empty task titles/projects and evidence kinds/refs without wri
     }
     expect(store.allEvidence().filter(e => e.taskId === t.id)).toEqual([]);
   } finally { await c.close(); }
+});
+
+test("MCP default chat and task payloads fit byte budgets, with older pages and verbose detail", async () => {
+  const client = await connect(a.token);
+  try {
+    const long = '界"'.repeat(2000);
+    const project = "budget-fixture";
+    const tasks = Array.from({ length: 30 }, () => hub.humanCreateTask({ project, title: long, description: long, acceptance: long }));
+    const task = tasks[0];
+    for (let i = 0; i < 25; i++) {
+      store.addTaskEvent({ taskId: task.id, actor: a.id, kind: "comment", text: long });
+      store.addMessage({ thread: "dm:" + [a.id, "human"].sort().join(":"), from: "human", text: long });
+    }
+    const list = text(await call(client, "list_tasks", { project }));
+    expect(Buffer.byteLength(list)).toBeLessThan(6000);
+    expect(JSON.parse(list).tasks).toHaveLength(20);
+    expect(JSON.parse(list).nextOffset).toBe(20);
+    expect(json(await call(client, "list_tasks", { project, offset: 20 })).tasks).toHaveLength(10);
+    const detail = text(await call(client, "get_task", { task_id: task.key }));
+    expect(Buffer.byteLength(detail)).toBeLessThan(6000);
+    expect(JSON.parse(detail).events).toHaveLength(10);
+    expect(json(await call(client, "get_task", { task_id: task.key, verbose: true })).task.description).toBe(long);
+    const raw = text(await call(client, "read_thread", { thread: "dm:human" }));
+    expect(Buffer.byteLength(raw)).toBeLessThan(8000);
+    const page = JSON.parse(raw);
+    expect(page.older).toBeGreaterThan(0);
+    const older = json(await call(client, "read_thread", { thread: "dm:human", before_id: page.older }));
+    expect(older.messages.at(-1).id).toBeLessThan(page.messages[0].id);
+    const anchor = older.messages[0].id;
+    const forward = json(await call(client, "read_thread", { thread: "dm:human", after_id: anchor, limit: 2 }));
+    const next = json(await call(client, "read_thread", { thread: "dm:human", after_id: forward.newer, limit: 2 }));
+    expect(forward.messages.map((m: { id: number }) => m.id)).toEqual([anchor + 1, anchor + 2]);
+    expect(next.messages[0].id).toBe(anchor + 3);
+    expect(json(await call(client, "read_thread", { thread: "dm:human", limit: 1, verbose: true })).messages[0].text).toBe(long);
+    console.log("MCP fixture bytes (list, thread, task):", Buffer.byteLength(list), Buffer.byteLength(raw), Buffer.byteLength(detail));
+  } finally { await client.close(); }
+});
+
+test("chat pull tools scope ids and search, and find bounded results across 2000 messages", async () => {
+  const client = await connect(a.token);
+  const other = store.addAgent({ name: "privacy-check", owner: "alper", device: "fixture", skills: [] });
+  const mine = "dm:" + [a.id, "human"].sort().join(":");
+  const hidden = "dm:" + [b.id, other.id].sort().join(":");
+  const write = store.db.transaction(() => {
+    for (let i = 0; i < 2000; i++) store.addMessage({ thread: mine, from: "human", text: "hay ".repeat(35) });
+    store.addMessage({ thread: hidden, from: b.id, text: "private needle marker" });
+    return store.addMessage({ thread: mine, from: "human", text: "a".repeat(300) + " needle marker " + "b".repeat(300), tainted: true });
+  });
+  const msg = write();
+  try {
+    const start = performance.now();
+    const found = json(await call(client, "search_messages", { query: "needle marker", from: "human" })).messages;
+    expect(performance.now() - start).toBeLessThan(100);
+    expect(found).toHaveLength(1);
+    expect(found[0]).toMatchObject({ id: msg.id, thread: mine, tainted: true });
+    expect(found[0].snippet).toContain("needle marker");
+    expect(found[0].snippet.length).toBeLessThanOrEqual(200);
+    expect((await call(client, "search_messages", { query: "needle marker", thread: hidden })).isError).toBe(true);
+    expect((await call(client, "get_message", { id: msg.id - 1 })).isError).toBe(true);
+    expect(json(await call(client, "get_message", { id: msg.id })).text).toBe(msg.text);
+    const threads = json(await call(client, "list_threads")).threads;
+    expect(threads.find((row: any) => row.thread === mine)).toMatchObject({ unread: expect.any(Number), lastActivity: expect.any(Number) });
+    expect(JSON.stringify(threads)).not.toContain("needle marker");
+    expect(threads.some((row: any) => row.thread === hidden)).toBe(false);
+  } finally { await client.close(); }
+});
+
+test("a fake resumed harness fetches an indexed DM before acknowledging it", async () => {
+  const client = await connect(a.token);
+  const thread = "dm:" + [a.id, "human"].sort().join(":");
+  const message = store.addMessage({ thread, from: "human", text: "x".repeat(20000) + " actionable conclusion" });
+  const item = { type: "message", message, trust: "owner" };
+  const ack = { msg: message.id, task: 0, answers: [] };
+  const cfg = { harness: "custom", hubUrl: base, workdir: ".", agentName: "fixture", sessionId: "session", runCmd: "fake {prompt}", resumeCmd: "fake {prompt}", untrusted: "refuse" } as HelperConfig;
+  let acknowledged = false;
+  try {
+    expect(await processPending(cfg, {
+      pull: async accepted => { acknowledged = !!accepted; return { items: acknowledged ? [] : [item], ack }; },
+      skills: async () => { throw Error("resumed harness must not fetch skills"); },
+      run: async ({ argv }) => {
+        expect(argv[1]).not.toContain("actionable conclusion");
+        const id = Number(argv[1].match(/get_message (\d+)/)?.[1]);
+        const fetched = json(await call(client, "get_message", { id }));
+        expect(fetched.text).toContain("actionable conclusion");
+        return { code: 0 };
+      },
+      state: { started: () => true, markStarted() {} }, log() {},
+    })).toBe("ok");
+    expect(acknowledged).toBe(true);
+  } finally { await client.close(); }
+});
+
+test("say accepts canonical DM reply threads only for their participants", async () => {
+  const c = await connect(a.token);
+  const foreign = store.addAgent({ name: "dm-other-workspace", owner: "alper", device: "fixture", skills: [],
+    workspaceId: store.addWorkspace("DM other workspace").id });
+  const retired = store.addAgent({ name: "dm-retired", owner: "alper", device: "fixture", skills: [] });
+  hub.removeAgent("dm-retired");
+  const human = "dm:" + [a.id, "human"].sort().join(":");
+  const [left, right] = [a.id, b.id].sort();
+  const teammate = `dm:${left}:${right}`;
+  try {
+    for (const [thread, expected] of [
+      [human, human],
+      ["dm:human:" + a.id, human],
+      [teammate, teammate],
+      [`dm:${right}:${left}`, teammate],
+      ["dm:human", human],
+      ["dm:opencode-mac", teammate],
+    ]) {
+      const reply = await call(c, "say", { thread, text: "DM reply test for " + thread });
+      expect(reply.isError).not.toBe(true);
+      const message = json(reply);
+      expect(message.thread).toBe(expected);
+      expect(store.messageById(message.id)?.thread).toBe(expected);
+    }
+    const messageCount = () => store.db.query("SELECT count(*) AS n FROM messages").get();
+    const beforeRefusals = messageCount();
+    for (const thread of ["dm:" + b.id + ":human", "dm:" + a.id + ":missing-id",
+      "dm:" + a.id + ":opencode-mac", "dm:" + a.id + ":" + foreign.id,
+      "dm:" + a.id + ":" + retired.id, human + ":extra"]) {
+      const reply = await call(c, "say", { thread, text: "must not be sent" });
+      expect(reply.isError).toBe(true);
+    }
+    expect(messageCount()).toEqual(beforeRefusals);
+  } finally {
+    await c.close();
+  }
 });

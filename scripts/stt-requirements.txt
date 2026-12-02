@@ -1,0 +1,11 @@
+# Verified on Apple Silicon with Python 3.12. The hub itself still runs on Bun.
+mlx-whisper==0.4.3
+mlx==0.32.4
+fastapi==0.162.0
+uvicorn==0.54.0
+python-multipart==0.0.33
+# Smart Turn v3 turn detection (POST /v1/turn-complete): the same Whisper log-mel path as the reference
+# pipecat-ai/smart-turn inference.py. Weights are downloaded to ~/agent-fleet/models/smart-turn, never committed.
+onnxruntime>=1.20
+transformers>=5.0
+torch>=2.5

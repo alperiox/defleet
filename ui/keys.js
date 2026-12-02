@@ -9,6 +9,7 @@ export const SCOPES = ["global", "list", "thread", "needs", "overlay"];
 // the cheat-sheet, the pending-sequence hint and the binding editor all render from here.
 // `keys` holds one or more accepted sequences; a two-character sequence is typed as two presses ("g" then "n").
 export const DEFAULT_KEYMAP = [
+  { id: "dictate", keys: ["v"], label: "Dictate · start / stop", action: "dictate", scope: "global" },
   { id: "list-down", keys: ["j"], label: "Select the next item", action: "list-down", scope: "list" },
   { id: "list-up", keys: ["k"], label: "Select the previous item", action: "list-up", scope: "list" },
   { id: "open", keys: ["Enter"], label: "Open the selected item", action: "open", scope: "list" },
@@ -24,9 +25,11 @@ export const DEFAULT_KEYMAP = [
   { id: "tab:inbox", keys: ["g n"], label: "Go to Needs you", action: "tab:inbox", scope: "global" },
   { id: "tab:room", keys: ["g r"], label: "Go to Room", action: "tab:room", scope: "global" },
   { id: "tab:tasks", keys: ["g t"], label: "Go to Tasks", action: "tab:tasks", scope: "global" },
+  { id: "tab:skills", keys: ["g s"], label: "Go to Skills", action: "tab:skills", scope: "global" },
   { id: "tab:knowledge", keys: ["g k"], label: "Go to Knowledge", action: "tab:knowledge", scope: "global" },
   { id: "tab:team", keys: ["g m"], label: "Go to Team", action: "tab:team", scope: "global" },
   { id: "tab:devices", keys: ["g d"], label: "Go to Devices", action: "tab:devices", scope: "global" },
+  { id: "tab:health", keys: ["g h"], label: "Go to Health", action: "tab:health", scope: "global" },
   { id: "tab:usage", keys: ["g u"], label: "Go to Usage", action: "tab:usage", scope: "global" },
   { id: "tab:access", keys: ["g a"], label: "Go to Access", action: "tab:access", scope: "global" },
   { id: "tab:code", keys: ["g c"], label: "Go to Code", action: "tab:code", scope: "global" },

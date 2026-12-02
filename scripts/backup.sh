@@ -5,6 +5,9 @@ set -eu
 [ "$#" -ge 3 ] || { echo 'usage: backup.sh <fleet.db> <data-dir> <backup-root> [--drill]' >&2; exit 1; }
 db=$1; data=$2; dest=$3
 [ -f "$db" ] && [ -d "$data" ] || { echo 'database or data directory missing' >&2; exit 1; }
+for tool in rsync python3; do
+ command -v "$tool" >/dev/null 2>&1 || { echo "backups need $tool: install it (for example: apt install $tool, or brew install $tool)" >&2; exit 1; }
+done
 mkdir -p "$dest/daily" "$dest/weekly"
 stamp=$(date -u +%Y%m%dT%H%M%SZ)
 stage="$dest/.pending-$stamp-$$"

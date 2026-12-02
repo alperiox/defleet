@@ -1,0 +1,14 @@
+export const MERMAID_MAX_BYTES: number;
+export const MERMAID_PER_MESSAGE: number;
+export const richStats: { renders: number; mathRenders: number; readonly pending: number };
+export function richSweep(): void;
+export function policyProblem(source: string): string | null;
+export function neutralizeHtml(source: string): string;
+export function cleanDeclarations(text: string): string;
+export function cleanStyleSheet(text: string, rootId?: string): string;
+export function selectorInScope(selector: string, rootId: string): boolean;
+export function safeSvg(svgText: string): Element | null;
+export function instance(svg: Element): Element;
+export function mathNode(tex: string, display: boolean, src?: string): HTMLElement;
+export function mermaidNode(source: string, budget?: { count: number }): HTMLElement;
+export function redrawDiagrams(root?: ParentNode): void;

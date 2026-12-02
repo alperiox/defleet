@@ -1,0 +1,57 @@
+# Secret-scan configuration shared by the pre-commit hook and CI. Only known placeholders are allowed here.
+title = "defleet"
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Documented placeholders and fixtures that look like credentials but are not"
+paths = [
+  '''scripts/record-demo\.sh''',          # a throwaway "demo-human" token for a local demo hub
+  '''voice-agent/test_evidence_pack\.py''', # fake JWT fixture proving the evidence scanner rejects it
+]
+commits = ['94e9f1436f21d50cbd13c4d63587a3c8de86a000']   # an old README line with the <agent-token> placeholder
+regexes = [
+  '''FLEET_TOKEN=<agent-token>''',
+  '''Bearer demo-human''',
+]
+
+[[rules]]
+id = "jwt"
+
+[[rules.allowlists]]
+description = "Synthetic JWT used by the log redactor test"
+condition = "AND"
+paths = ['''(?:^|/)tests/agent-ops\.test\.ts$''']
+regexes = [
+  '''^eyJhbGciOiJIUzI1NiJ9\.eyJzdWIiOiIxMjM0NTYifQ\.abcdEFGHijkl123456$''', # log redactor JWT
+]
+
+[[rules]]
+id = "generic-api-key"
+
+[[rules.allowlists]]
+description = "Synthetic credential values used by the log redactor tests"
+condition = "AND"
+paths = ['''(?:^|/)tests/agent-ops\.test\.ts$''']
+regexes = [
+  '''^tok_live_9f8e7d6c5b4a$''', # FLEET_TOKEN assignment redaction
+  '''^abc123SECRETtoken456$''',  # Bearer authorization redaction
+]
+
+[[rules.allowlists]]
+description = "Adjacent synthetic values in the authorization redaction assertion"
+condition = "AND"
+regexTarget = "match"
+paths = ['''(?:^|/)tests/agent-ops\.test\.ts$''']
+regexes = [
+  '''^my-secret-token-123456", "abcdef0123456789"$''', # Token and Digest redaction assertions
+]
+
+[[rules.allowlists]]
+description = "Synthetic runner token used by the session warning test"
+condition = "AND"
+paths = ['''(?:^|/)tests/runner-env\.test\.ts$''']
+regexes = [
+  '''^tok-SECRET-9f3$''', # verifies warning output never includes the caller token
+]

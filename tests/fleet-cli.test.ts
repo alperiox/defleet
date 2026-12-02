@@ -1,4 +1,6 @@
-import { test, expect, afterAll } from "bun:test";
+import { expect, afterAll } from "bun:test";
+import { running } from "./fixtures/process-running";
+import { test } from "./slow";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, statSync, writeFileSync, utimesSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { createApp } from "../src/app";
@@ -569,8 +571,8 @@ test("joining again as an agent whose helper is already running replaces that he
   expect(again.code).toBe(0);
   const after = pidOf();
   expect(after).not.toBe(before);
-  expect(() => process.kill(before, 0)).toThrow();               // the old helper is gone
-  expect(() => process.kill(after, 0)).not.toThrow();            // the new one is running
+  expect(running(before)).toBe(false);                           // the old helper is gone (a zombie counts as gone)
+  expect(running(after)).toBe(true);                              // the new one is running
   await fleet("stop", "restarter");
 }, 90000);
 

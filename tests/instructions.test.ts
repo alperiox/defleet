@@ -51,7 +51,7 @@ const cfg = (extra: Partial<HelperConfig> = {}) => ({ hubUrl: "h", token: "t", h
 
 test("the helper puts the instructions in the prompt, labelled as the human's, for the team session only", () => {
   const items = [{ type: "message", message: { thread: "dm:x", from: "human", text: "hi" }, trust: "team", by: null }];
-  const p = buildPrompt(items, cfg({ instructions: "Never push to main." }), null);
+  const p = buildPrompt(items, cfg({ instructions: "Never push to main." }), "Fleet rules");
   expect(p).toMatch(/Standing instructions from your human/);
   expect(p).toMatch(/Never push to main\./);
   expect(buildPrompt(items, cfg(), null)).not.toMatch(/Standing instructions/);
@@ -63,13 +63,15 @@ test("a running helper learns edited and cleared instructions from the next hub 
   const added = store.addAgent({ name: "web", owner: "alper", device: "d", skills: [] });
   const agent = store.agentById(added.id)!;
   const prompts: string[] = [];
-  let started = false;
+  let started = false, promptConfig: string | null = null;
   const io: HelperIO = {
     pull: async (ack) => (await app.request("/agent/pull", {
       method: "POST", headers: { Authorization: `Bearer ${added.token}`, "content-type": "application/json" },
       body: JSON.stringify({ ack }),
     })).json(),
     skills: async () => "Fleet protocol",
+    promptConfig: () => promptConfig,
+    savePromptConfig: value => { promptConfig = value; },
     run: async (cmd) => { prompts.push(cmd.argv[cmd.argv.indexOf("-p") + 1]); return { code: 0 }; },
     state: { started: () => started, markStarted: () => { started = true; } },
     log: () => {},
@@ -82,7 +84,7 @@ test("a running helper learns edited and cleared instructions from the next hub 
     expect(config.instructions).toBe(instruction);
     const prompt = prompts.at(-1)!;
     if (instruction) expect(prompt).toContain(instruction);
-    else expect(prompt).not.toContain("Standing instructions from your human");
+    else expect(prompt).toContain('"instructions":""');
   }
   expect(prompts).toHaveLength(3);
   expect(prompts[1]).not.toContain("Reply briefly.");

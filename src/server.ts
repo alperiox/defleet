@@ -16,6 +16,10 @@ function buildApp() {
     return createApp(dbPath, humanToken, {
       humanAttachmentMaxBytes: process.env.HUB_ATTACHMENT_MAX_BYTES === undefined ? undefined : Number(process.env.HUB_ATTACHMENT_MAX_BYTES),
       humanAttachmentMaxCount: process.env.HUB_ATTACHMENT_MAX_COUNT === undefined ? undefined : Number(process.env.HUB_ATTACHMENT_MAX_COUNT),
+      livekit:process.env.HUB_VOICE_SERVICE_TOKEN?{serviceToken:process.env.HUB_VOICE_SERVICE_TOKEN,apiKey:process.env.LIVEKIT_API_KEY??"",apiSecret:process.env.LIVEKIT_API_SECRET??"",url:process.env.LIVEKIT_URL,agentName:process.env.LIVEKIT_AGENT_NAME,workerHealthUrl:process.env.HUB_VOICE_WORKER_HEALTH_URL}:undefined,
+      tts:{url:process.env.HUB_TTS_URL},
+      voice:{url:process.env.HUB_STT_URL,kind:process.env.HUB_STT_KIND as "openai"|"mlx"|"whisper-cpp"|undefined,model:process.env.HUB_STT_MODEL},
+      voiceAgent:{cmd:process.env.HUB_VOICE_BRAIN_CMD,url:process.env.HUB_VOICE_BRAIN_URL,model:process.env.HUB_VOICE_BRAIN_MODEL,token:process.env.HUB_VOICE_BRAIN_TOKEN},
       hubOwner, publicUrl: process.env.HUB_PUBLIC_URL,
       security: { trustProxy: process.env.HUB_TRUST_PROXY === "1", allowQueryToken: process.env.HUB_ALLOW_QUERY_TOKEN === "1" },
       leaseMinutes: Number(process.env.HUB_LEASE_MINUTES) || undefined, offerMinutes: Number(process.env.HUB_OFFER_MINUTES) || undefined,
@@ -26,7 +30,9 @@ function buildApp() {
     process.exit(1);
   }
 }
-const { app, hub } = buildApp();
+const { app, hub, integrations } = buildApp();
+integrations.start();
+process.once("exit",()=>integrations.stop());
 hub.startScheduleTicker();
 process.once("exit",()=>hub.stopScheduleTicker());
 

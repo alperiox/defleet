@@ -1,4 +1,5 @@
-import { test,expect } from 'bun:test';
+import { expect } from 'bun:test';
+import { test } from "./slow";
 import { mkdtempSync,writeFileSync,readdirSync,readFileSync,mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';

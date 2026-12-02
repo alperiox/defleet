@@ -1,0 +1,1 @@
+export function createVoicePlayback(options?: {Context?:any;createElement?:()=>any;onDiagnostic?:(event:any)=>void;url?:any}): {context:AudioContext;element:HTMLAudioElement;unlock():Promise<PromiseSettledResult<void>[]>;source(blob:Blob):HTMLAudioElement;close():void};

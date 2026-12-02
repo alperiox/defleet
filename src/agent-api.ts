@@ -1,4 +1,7 @@
+import { syncMirror } from "./mirrors";
 import { repoStatus, gitRun } from "./git";
+import { autoSeedProject } from "./auto-seed";
+import { diskState, diskPolicy, type DiskState } from "./disk";
 import { installInstructions, installScript } from "../cli/fleet";
 import { hubOrigin } from "./public-url";
 import { bundled } from "./bundles";
@@ -6,15 +9,42 @@ import type { Hono } from "hono";
 import { streamSSE } from "hono/streaming";
 import type { Hub } from "./hub";
 import type { Store } from "./store";
+import { effectivePolicy } from "../shared/session-policy";
 
 // Endpoints for the per-device helper. They authenticate with the agent's own token, never the human's.
-export function mountAgentApi(app: Hono, hub: Hub, store: Store, publicUrl = ""): void {
+export function mountAgentApi(app: Hono, hub: Hub, store: Store, publicUrl = "", storage: () => DiskState = () => diskState(hub.dataDir, store.dbPath)): void {
   const agentOf = (header: string | undefined) => {
     const h = header ?? "";
     return store.agentByToken(h.startsWith("Bearer ") ? h.slice(7) : "");
   };
 
-  app.get("/agent/repos/:project",async c=>{const a=agentOf(c.req.header("authorization"));if(!a)return c.json({error:"unauthorized"},401);if(c.req.header("x-fleet-mode")==="quarantine"||!hub.canAccessRepo(a,c.req.param("project")))return c.json({error:"no repository access"},403);const repo=await repoStatus(hub.dataDir,c.req.param("project")).catch(()=>null);return c.json({main:repo?.main??null,project:c.req.param("project")});});
+  for(const route of ['verify-task','sync'])app.post('/agent/'+route,async c=>{
+    const a=agentOf(c.req.header('authorization'));if(!a)return c.json({error:'unauthorized'},401);
+    if(c.req.header('x-fleet-mode')==='quarantine')return c.json({error:'reviewer access denied'},403);
+    try{const b=await c.req.json();const task=store.resolveTask(b.task);if(!task)throw Error('no such task');hub.integrations!.requireReviewer(a,task);
+      if(b.project&&b.project!==task.project)throw Error('task project mismatch');
+      if(b.dryRun)return c.json({ok:true,project:task.project});
+      return c.json(await hub.integrations!.verify(a,b.task,b.branch,b.sha,b.note));
+    }catch(e){return c.json({error:(e as Error).message},403);}
+  });
+  // AGEN-117: an agent offers its checkout's default branch (already pushed as <agent>/seed-auto-<id>) as the project's first main.
+  app.post("/agent/auto-seed",async c=>{
+    const a=agentOf(c.req.header("authorization"));if(!a)return c.json({error:"unauthorized"},401);
+    if(hub.isExternal(a)||c.req.header("x-fleet-mode")==="quarantine")return c.json({error:"no repository access"},403);
+    try{
+      const b=await c.req.json();if(!b||typeof b.project!=="string")throw Error("project required");
+      return c.json(await autoSeedProject({dataDir:hub.dataDir,store,hub,guard:()=>diskPolicy("push",storage())},a,b.project,b));
+    }catch(e){return c.json({error:(e as Error).message},400);}
+  });
+  app.post("/agent/repos/:project/mirror-sync", async c => {
+    const agent = agentOf(c.req.header("authorization")), project = c.req.param("project");
+    if (!agent) return c.json({ error: "unauthorized" }, 401);
+    if (c.req.header("x-fleet-mode") === "quarantine" || hub.isExternal(agent) || !hub.canAccessRepo(agent, project))
+      return c.json({ error: "No repository access." }, 403);
+    try { return c.json(await syncMirror(hub, project, agent, await c.req.json(), () => diskPolicy("push", storage()))); }
+    catch (e) { return c.json({ error: (e as Error).message }, 400); }
+  });
+  app.get("/agent/repos/:project",async c=>{const a=agentOf(c.req.header("authorization"));if(!a)return c.json({error:"unauthorized"},401);if(c.req.header("x-fleet-mode")==="quarantine"||!hub.canAccessRepo(a,c.req.param("project")))return c.json({error:"no repository access"},403);const repo=await repoStatus(hub.dataDir,c.req.param("project")).catch(()=>null);const mirror=store.projectMirror(c.req.param("project"));return c.json({main:repo?.main??null,project:c.req.param("project"),agent:a.name,mirror:mirror?{upstream:mirror.upstream,canSync:mirror.syncAgentId===a.id&&!hub.isExternal(a)}:null});});
   app.get("/helper.ts", async (c) =>
     c.text(await bundled("../helper/fleet-helper.ts")),
   );
@@ -56,6 +86,82 @@ export function mountAgentApi(app: Hono, hub: Hub, store: Store, publicUrl = "")
     return c.json({ ok: true });
   });
 
+  app.post("/agent/context", async c => {
+    const a = agentOf(c.req.header("authorization"));
+    if (!a || hub.isExternal(a) || c.req.header("x-fleet-mode") === "quarantine") return c.json({ error: "unauthorized" }, 403);
+    const b = await c.req.json().catch(() => null);
+    const integer = (x: unknown) => typeof x === "number" && Number.isSafeInteger(x) && x >= 0;
+    if (!b || !integer(b.startedAt) || (b.contextTokens !== null && !integer(b.contextTokens)) || (b.rotatedAt !== null && !integer(b.rotatedAt)) || (b.compactedAt != null && !integer(b.compactedAt)) || (b.contextWindow != null && (!integer(b.contextWindow) || b.contextWindow === 0))) return c.json({ error: "invalid session context" }, 400);
+    store.setSessionContext(a.id, b.startedAt, b.contextTokens, b.rotatedAt, b.compactedAt, b.promptMeasured === true, b.contextWindow);
+    hub.notify();
+    return c.json({ ok: true });
+  });
+  // AGEN-106: what the helper did at a threshold, and what each wake cost. Trusted sessions only, like /agent/context.
+  app.post("/agent/session-event", async c => {
+    const a = agentOf(c.req.header("authorization"));
+    if (!a || hub.isExternal(a) || c.req.header("x-fleet-mode") === "quarantine") return c.json({ error: "unauthorized" }, 403);
+    const b = await c.req.json().catch(() => null);
+    const integer = (x: unknown) => typeof x === "number" && Number.isSafeInteger(x) && x >= 0;
+    const tokens = (x: unknown) => x === null || integer(x);
+    if (!b || !["rotate", "compact"].includes(b.path) || !["context", "age"].includes(b.reason) || !tokens(b.before) || !tokens(b.after)) return c.json({ error: "invalid session event" }, 400);
+    store.recordSessionEvent(a.id, { path: b.path, reason: b.reason, before: b.before, after: b.after, at: Date.now() });
+    return c.json({ ok: true });
+  });
+  app.post("/agent/wake-usage", async c => {
+    const a = agentOf(c.req.header("authorization"));
+    if (!a || hub.isExternal(a) || c.req.header("x-fleet-mode") === "quarantine") return c.json({ error: "unauthorized" }, 403);
+    const b = await c.req.json().catch(() => null);
+    const integer = (x: unknown) => typeof x === "number" && Number.isSafeInteger(x) && x >= 0;
+    if (!b || !integer(b.tokens) || (b.contextAtWake !== null && !integer(b.contextAtWake))) return c.json({ error: "invalid wake usage" }, 400);
+    const breakdown = b.breakdown;
+    if (breakdown !== undefined) {
+      const segments = [breakdown?.freshInput, breakdown?.cacheWrite, breakdown?.cacheRead, breakdown?.output];
+      if (!segments.every(integer) || segments.reduce((sum, count) => sum + count, 0) !== b.tokens)
+        return c.json({ error: "invalid token breakdown" }, 400);
+    }
+    store.recordWake(a.id, { at: Date.now(), contextAtWake: b.contextAtWake, tokens: b.tokens, breakdown });
+    return c.json({ ok: true });
+  });
+  app.get("/agent/continuity", c => {
+    const a = agentOf(c.req.header("authorization"));
+    if (!a || hub.isExternal(a) || c.req.header("x-fleet-mode") === "quarantine") return c.json({ error: "unauthorized" }, 403);
+    const tasks = hub.listTasksFor(a).filter(t => t.status !== "done" && (t.claimedBy === a.id || t.assignee === a.id));
+    // Only human-authored messages may enter the trusted continuity prompt.
+    const recent = [...hub.readThread(a, "room", 0), ...hub.readThread(a, "dm:human", 0)]
+      .filter(m => m.from === "human" && !m.tainted).sort((x, y) => x.id - y.id).slice(-10);
+    return c.json({ notes: store.workingNotes(a.id), hasClaim: tasks.some(t => t.claimedBy === a.id),
+      tasks: tasks.slice(0, 20).map(t => ({ key: t.key, title: t.tainted ? "" : t.title.slice(0, 160), status: t.status })),
+      messages: recent.map(m => ({ id: m.id, text: m.text.slice(0, 400) })) });
+  });
+
+  app.post("/agent/session/take", c => {
+    const a = agentOf(c.req.header("authorization"));
+    if (!a || hub.isExternal(a) || c.req.header("x-fleet-mode") === "quarantine") return c.json({ error: "unauthorized" }, 403);
+    if (hub.activityOf(a.id).state === "working") return c.json({ request: null });
+    const request = store.takeSessionRequest(a.id);
+    if (request) hub.notify();
+    return c.json({ request });
+  });
+
+  app.post("/agent/session/result", async c => {
+    const a = agentOf(c.req.header("authorization"));
+    if (!a || hub.isExternal(a) || c.req.header("x-fleet-mode") === "quarantine") return c.json({ error: "unauthorized" }, 403);
+    const b = await c.req.json().catch(() => null);
+    if (typeof b?.id !== "string" || (b.status !== "done" && b.status !== "failed") || typeof b.detail !== "string")
+      return c.json({ error: "invalid result" }, 400);
+    if (!store.finishSessionRequest(a.id, b.id, b.status, b.detail.slice(0, 200))) return c.json({ error: "no active session request" }, 409);
+    hub.notify();
+    return c.json({ ok: true });
+  });
+
+  app.get("/agent/skills", c => {
+    const agent = agentOf(c.req.header("authorization"));
+    if (!agent) return c.json({ error: "unauthorized" }, 401);
+    if (agent.quarantined || hub.isExternal(agent) || c.req.header("x-fleet-mode") === "quarantine")
+      return c.json({ error: "Skills are available only to trusted team sessions." }, 403);
+    return c.json({ skills: store.visibleSkillNames(agent.workspaceId) });
+  });
+
   app.post("/agent/pull", async (c) => {
     const agent = agentOf(c.req.header("authorization"));
     if (!agent) return c.json({ error: "unauthorized" }, 401);
@@ -70,7 +176,8 @@ export function mountAgentApi(app: Hono, hub: Hub, store: Store, publicUrl = "")
       if(!/^[a-z0-9][a-z0-9._-]{0,60}$/.test(project)||!hub.canAccessRepo(agent,project))continue;
       try{const main=await gitRun(`${hub.dataDir}/repos/${project}.git`,"rev-parse","--verify","refs/heads/main");if(/^[a-f0-9]{40}$/.test(main))codebases.push({project,main});}catch{}
     }
-    return c.json({ ...pulled, ...(codebases.length?{codebases}:{}), ...(knowledge ? { knowledge } : {}), self: { name: agent.name, workspace: hub.workspaceNameOf(agent), instructions: agent.instructions, knowledgeAllowed: !!knowledge } });
+    const sessionPolicyOverrides = { hub: store.sessionPolicy("hub"), agent: store.sessionPolicy(agent.id) };
+    return c.json({ ...pulled, ...(codebases.length?{codebases}:{}), ...(knowledge ? { knowledge } : {}), self: { name: agent.name, workspace: hub.workspaceNameOf(agent), instructions: agent.instructions, knowledgeAllowed: !!knowledge, sessionPolicyOverrides, sessionPolicy: effectivePolicy(sessionPolicyOverrides.hub, sessionPolicyOverrides.agent, store.sessionContext(agent.id)?.contextWindow) } });
   });
 
   // The helper holds this open. "wake" means there is work to pull; it carries no content.
@@ -78,16 +185,13 @@ export function mountAgentApi(app: Hono, hub: Hub, store: Store, publicUrl = "")
     const agent = agentOf(c.req.header("authorization"));
     if (!agent) return c.json({ error: "unauthorized" }, 401);
     if (c.req.header("x-fleet-mode") === "quarantine") agent.quarantined = true;
-    const knowledgeVersion = () => { try { return hub.knowledgeIndex(agent).version; } catch { return ""; } };
     return streamSSE(c, async (stream) => {
-      let knownKnowledge = knowledgeVersion();
       let open = true;
       let woke = false;
       const check = () => {
         if (!open) return;
-        const nextKnowledge = knowledgeVersion();
-        if (nextKnowledge && nextKnowledge !== knownKnowledge) { knownKnowledge = nextKnowledge; void stream.writeSSE({ event: "wake", data: "1" }); }
-        const pending = hub.pull(agent).items.length > 0;
+        if (!agentOf(c.req.header("authorization"))) { open = false; off(); offStop(); stream.abort(); return; }
+        const pending = hub.pull(agent,undefined,false).items.length > 0 || (!agent.quarantined && store.sessionRequest(agent.id)?.status === "queued");
         if (pending && !woke) void stream.writeSSE({ event: "wake", data: "1" });
         woke = pending;
       };

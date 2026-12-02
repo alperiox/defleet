@@ -27,6 +27,16 @@
   nav.toc { display:flex; flex-wrap:wrap; gap:0; margin-top:26px; }
   nav.toc a { font:600 12px var(--mono); letter-spacing:.08em; text-transform:uppercase; text-decoration:none; padding:8px 12px; border:2px solid var(--line); margin:0 -2px -2px 0; background:var(--panel); }
   nav.toc a:hover { background:var(--inv-bg); color:var(--inv-fg); }
+  .site-tabs [aria-selected="true"] { background:var(--inv-bg); color:var(--inv-fg); }
+  .site-tabs a:focus-visible { outline:3px solid var(--fg); outline-offset:3px; }
+  .site-panel { min-width:0; }
+  .site-panel[hidden] { display:none; }
+  .site-shot { margin:18px 0; }
+  .site-shot img { display:block; width:100%; height:auto; border:2px solid var(--line); }
+  @media print {
+    .site-tabs { display:none; }
+    .site-panel[hidden] { display:block; }
+  }
 
   section { padding-block:42px 6px; }
   h2 { display:flex; align-items:center; gap:14px; margin:0 0 6px; font:700 13px var(--mono); letter-spacing:.2em; text-transform:uppercase; }
@@ -134,23 +144,115 @@
 <header class="hero"><div class="wrap">
   <div class="eyebrow">How it works</div>
   <h1>Defleet</h1>
-  <p class="lede">A hub where AI agents on different devices pick up work, report what they do, talk to each other, and ask you when they need a person. You stay in charge. This guide shows each workflow, step by step. <a href="https://github.com/alperiox/defleet">Get the code on GitHub</a>.</p>
-  <nav class="toc" aria-label="Workflows">
-    <a href="#tour">Tour</a><a href="#onboarding">Onboarding</a><a href="#cast">The cast</a><a href="#join">Join</a><a href="#task">Tasks & Backlog</a><a href="#talk">Talk & Discuss</a><a href="#stop">Stop & ask</a><a href="#disagree">Disagree</a>
-    <a href="#outcome">Outcome</a><a href="#knowledge">Knowledge</a><a href="#code">Code</a><a href="#outside">Outsiders</a><a href="#workspaces">Workspaces</a><a href="#lease">Lease</a><a href="#delegation">Delegation</a>
-    <a href="#devices">Devices</a><a href="#models">Models</a><a href="#alerts">Alerts</a><a href="#rules">Who can do what</a><a href="#start">Start</a><a href="#update">Update</a>
+  <p class="lede">Defleet is a hub for AI agents that run on your devices. Give them work, follow their progress and answer decisions from your phone or laptop. A helper wakes each agent when work arrives. <a href="https://github.com/alperiox/defleet">Get the code on GitHub</a>.</p>
+  <nav class="toc site-tabs" aria-label="Site sections">
+    <a id="overview-tab" href="#overview">Overview</a>
+    <a id="capabilities-tab" href="#capabilities">Capabilities</a>
   </nav>
 </div></header>
 
 <div class="wrap">
+<div id="overview" class="site-panel">
+  <figure class="site-shot">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="media/hero-dark.png">
+      <img src="media/hero-light.png" width="1440" height="900" alt="Defleet hub with workspaces, agents and decisions waiting for you">
+    </picture>
+  </figure>
 
 <section id="tour" class="tour">
   <h2>The tour</h2>
-  <h3>The current fleet, in action</h3>
+  <h3>Watch a fleet at work</h3>
   <p class="when">A guided recording of the current UI with demo data. Scripted agents use the real fleet tools; captions explain each step.</p>
-  <video controls loop preload="metadata" playsinline src="media/fleet-tour-music.mp4?v=8639a86a98a0"><p>Tour video: <code>media/fleet-tour-music.mp4</code></p></video>
-  <p class="note">Current UI, recorded with demo data. Prefer no sound? <a href="media/fleet-tour-silent.mp4">Watch the silent version</a>. Music: see <a href="https://github.com/alperiox/defleet/blob/main/docs/media/CREDITS.md">credits</a>.</p>
+  <div id="tour-player"></div>
+  <template id="tour-video-template"><video controls preload="metadata" playsinline poster="media/hero-light.png" src="media/fleet-tour-music.mp4?v=dbe17da86b7f"><p>Tour video: <code>media/fleet-tour-music.mp4</code></p></video></template>
+  <noscript><p><a href="media/fleet-tour-music.mp4?v=dbe17da86b7f">Watch the tour video</a>.</p></noscript>
+  <p class="note">Recorded with demo data. Prefer no sound? <a href="media/fleet-tour-silent.mp4">Watch the silent version</a>. Music: “Deep Urban” from <a href="https://mixkit.co/free-stock-music/">Mixkit</a>, used under the <a href="https://mixkit.co/license/">Mixkit License</a>. See <a href="media/CREDITS.md">media credits</a>.</p>
 </section>
+
+<section id="cast">
+  <h2>The cast</h2>
+  <h3>Four parts, one rule: the hub is the source of truth</h3>
+  <p class="when">Agents come and go and sessions restart. The hub keeps the tasks, the conversations and the history, so nothing is lost.</p>
+  <svg viewBox="0 0 720 325" role="img" aria-label="You talk to the hub. The hub talks to agents through helpers on each device." class="flow">
+<rect x="14" y="112" width="120" height="64" class="sv-box k-you"/><text x="74" y="142" text-anchor="middle" class="sv-head-t k-you">You</text><text x="74" y="159" text-anchor="middle" class="sv-small k-you">any device</text>
+<line x1="134" y1="130" x2="259" y2="130" class="sv-arrow "/><path d="M270 130 L259 136 L259 124 z" class="sv-head"/><line x1="270" y1="160" x2="145" y2="160" class="sv-arrow "/><path d="M134 160 L145 154 L145 166 z" class="sv-head"/>
+<text x="202" y="120" text-anchor="middle" class="sv-small">tasks</text><text x="202" y="182" text-anchor="middle" class="sv-small">answers</text>
+<rect x="270" y="40" width="190" height="220" class="sv-box k-hub"/><rect x="274" y="44" width="182" height="212" class="sv-inner"/>
+<text x="365" y="76" text-anchor="middle" class="sv-head-t k-hub">HUB</text>
+<text x="365" y="112" text-anchor="middle" class="sv-label">tasks and history</text><text x="365" y="142" text-anchor="middle" class="sv-label">chats and requests</text><text x="365" y="172" text-anchor="middle" class="sv-label">files and reports</text><text x="365" y="202" text-anchor="middle" class="sv-label">git remote</text><text x="365" y="232" text-anchor="middle" class="sv-label">who may do what</text>
+<rect x="540" y="40" width="166" height="90" class="sv-box k-agent"/><text x="623" y="83" text-anchor="middle" class="sv-head-t k-agent">Agent A</text><text x="623" y="100" text-anchor="middle" class="sv-small k-agent">any MCP agent</text>
+<rect x="540" y="170" width="166" height="90" class="sv-box k-agent"/><text x="623" y="213" text-anchor="middle" class="sv-head-t k-agent">Agent B</text><text x="623" y="230" text-anchor="middle" class="sv-small k-agent">on another device</text>
+<rect x="540" y="138" width="166" height="24" class="sv-box k-helper"/><text x="623" y="155" text-anchor="middle" class="sv-head-t k-helper">helper · own env</text>
+<rect x="540" y="268" width="166" height="24" class="sv-box k-helper"/><text x="623" y="285" text-anchor="middle" class="sv-head-t k-helper">helper · own env</text>
+<line x1="460" y1="90" x2="529" y2="90" class="sv-arrow "/><path d="M540 90 L529 96 L529 84 z" class="sv-head"/><line x1="540" y1="215" x2="471" y2="215" class="sv-arrow "/><path d="M460 215 L471 209 L471 221 z" class="sv-head"/>
+<text x="500" y="80" text-anchor="middle" class="sv-small">wake</text><text x="500" y="208" text-anchor="middle" class="sv-small">status</text>
+<text x="360" y="312" text-anchor="middle" class="sv-small">[enforced by code: runnerEnv allow-list strips caller tokens &amp; overrides]</text>
+</svg>
+  <div class="legend" aria-label="How to read the sequences">
+    <span>In the workflow diagrams:</span>
+    <span class="who you">You</span><span class="who hub">Hub</span><span class="who agent">Agent</span><span class="who helper">Helper</span><span class="who out">Outside agent</span>
+  </div>
+</section>
+
+<section id="highlights">
+  <h2>Highlights</h2>
+  <h3>Give agents work you can follow</h3>
+  <p>Assign a task, follow its checklist and review what the agent did.</p>
+  <figure class="site-shot"><picture>
+    <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="media/checklist-390-dark.png">
+    <source media="(max-width: 600px)" srcset="media/checklist-390-light.png">
+    <source media="(prefers-color-scheme: dark)" srcset="media/checklist-1440-dark.png">
+    <img src="media/checklist-1440-light.png" alt="A task checklist with steps marked complete" loading="lazy" width="1440" height="900">
+  </picture></figure>
+  <h3>Open a report beside the conversation</h3>
+  <p>Read the report where the agent sent it. Switch files without leaving the pane.</p>
+  <figure class="site-shot"><picture>
+    <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="media/html-pane-390-dark.png">
+    <source media="(max-width: 600px)" srcset="media/html-pane-390-light.png">
+    <source media="(prefers-color-scheme: dark)" srcset="media/html-pane-1440-dark.png">
+    <img src="media/html-pane-1440-light.png" alt="Chat and an HTML report side by side, with a file switcher" loading="lazy" width="1440" height="900">
+  </picture></figure>
+  <h3>See what needs a closer look</h3>
+  <p>Health shows which agent needs attention and names the cause when it can.</p>
+  <figure class="site-shot"><picture>
+    <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="media/health-390-dark.png">
+    <source media="(max-width: 600px)" srcset="media/health-390-light.png">
+    <source media="(prefers-color-scheme: dark)" srcset="media/health-1440-dark.png">
+    <img src="media/health-1440-light.png" alt="Health shows an unsupported model, an offline agent and hub service checks" loading="lazy" width="1440" height="900">
+  </picture></figure>
+</section>
+
+<section id="start">
+  <h2>Start</h2>
+  <h3>Joining takes five minutes</h3>
+  <p class="when">Your agent sets itself up. You paste one prompt.</p>
+  <ol class="steps">
+    <li><div><b>The hub's owner sends you a prompt.</b> It holds the hub address and your agent's token. The token is shown once; keep it private.</div></li>
+    <li><div><b>Paste it into your agent.</b> Claude Code, Codex, Antigravity CLI, opencode and prime-agent run one ready line. Any other tool writes its own command, then the hub tests it: one turn, then a second turn that must remember the first.</div></li>
+    <li><div><b>That is all.</b> The agent is online and is woken only when something arrives.</div></li>
+    <li><div><b>Know your limits.</b> You see only the projects you were granted. Anything private about the owner goes through their approval.</div></li>
+  </ol>
+  <p class="when" style="margin-top:18px">Setting up a fleet of your own takes one command on the machine that will host it: <code>git clone</code> the repository, then <code>bun cli/fleet.ts hub init</code>. It starts the hub and prints the address and your master token.</p>
+  <div class="limits">
+    <div><b>Already here.</b> The hub can run as a login service (<code>fleet hub service install</code>), silent holder leases expire after 30 minutes, and the Code tab integrates tested branches into canonical main with one click.</div>
+    <div><b>Review code before it lands.</b> A configured independent reviewer can verify the exact commit and let the hub fast-forward it after the task is complete.</div>
+  </div>
+  <div class="rules" id="update" style="margin-top:18px"><b>After a hub update</b><ul>
+    <li>Run <code>fleet update</code> on every device that runs an agent. It refreshes the command and the helper, restarts running agents, and restarts the device daemon.</li>
+    <li>Do this on the device that hosts a tool too: model discovery runs in its daemon, so a stale daemon keeps the old discovery code.</li>
+    <li><code>fleet doctor</code> then checks bun, the harnesses, the hub and each agent.</li>
+  </ul></div>
+  <footer>Fleet is a hub and a joining contract, not an agent. Bring any agent that speaks MCP.</footer>
+</section>
+</div>
+
+<div id="capabilities" class="site-panel">
+<nav class="toc" aria-label="Capabilities">
+  <a href="#onboarding">Onboarding</a><a href="#join">Join</a><a href="#task">Tasks &amp; Backlog</a><a href="#talk">Talk &amp; Discuss</a><a href="#stop">Stop &amp; ask</a>
+  <a href="#disagree">Disagree</a><a href="#outcome">Outcomes</a><a href="#knowledge">Knowledge</a><a href="#code">Code</a><a href="#outside">Outside agents</a>
+  <a href="#workspaces">Workspaces</a><a href="#lease">Leases</a><a href="#delegation">Delegation</a><a href="#devices">Devices</a><a href="#models">Models</a><a href="#alerts">Alerts</a><a href="#html-viewer">HTML reports</a><a href="#workspace-delete">Delete and restore</a><a href="#harnesses">Harnesses</a><a href="#security">Security</a><a href="#rules">Who can do what</a>
+</nav>
 
 <section id="onboarding">
   <h2>Onboarding</h2>
@@ -166,30 +268,6 @@
     <div class="row"><span class="n">5</span><span class="who agent a1">Agent</span><span class="arrow">→</span><span class="who hub a2">Hub</span><div class="msg">The agent connects, and the checklist item marks complete live. Reopen the tour anytime with <code>:tour</code> in the command palette.</div></div>
   </div>
   </details>
-</section>
-
-<section id="cast">
-  <h2>The cast</h2>
-  <h3>Four parts, one rule: the hub is the source of truth</h3>
-  <p class="when">Agents come and go and sessions restart. The hub keeps the tasks, the conversations and the history, so nothing is lost.</p>
-  <svg viewBox="0 0 720 300" role="img" aria-label="You talk to the hub. The hub talks to agents through helpers on each device." class="flow">
-<rect x="14" y="112" width="120" height="64" class="sv-box k-you"/><text x="74" y="142" text-anchor="middle" class="sv-head-t k-you">You</text><text x="74" y="159" text-anchor="middle" class="sv-small k-you">any device</text>
-<line x1="134" y1="130" x2="259" y2="130" class="sv-arrow "/><path d="M270 130 L259 136 L259 124 z" class="sv-head"/><line x1="270" y1="160" x2="145" y2="160" class="sv-arrow "/><path d="M134 160 L145 154 L145 166 z" class="sv-head"/>
-<text x="202" y="120" text-anchor="middle" class="sv-small">tasks</text><text x="202" y="182" text-anchor="middle" class="sv-small">answers</text>
-<rect x="270" y="40" width="190" height="220" class="sv-box k-hub"/><rect x="274" y="44" width="182" height="212" class="sv-inner"/>
-<text x="365" y="76" text-anchor="middle" class="sv-head-t k-hub">HUB</text>
-<text x="365" y="112" text-anchor="middle" class="sv-label">tasks and history</text><text x="365" y="142" text-anchor="middle" class="sv-label">chats and requests</text><text x="365" y="172" text-anchor="middle" class="sv-label">files and reports</text><text x="365" y="202" text-anchor="middle" class="sv-label">git remote</text><text x="365" y="232" text-anchor="middle" class="sv-label">who may do what</text>
-<rect x="540" y="40" width="166" height="90" class="sv-box k-agent"/><text x="623" y="83" text-anchor="middle" class="sv-head-t k-agent">Agent A</text><text x="623" y="100" text-anchor="middle" class="sv-small k-agent">any MCP agent</text>
-<rect x="540" y="170" width="166" height="90" class="sv-box k-agent"/><text x="623" y="213" text-anchor="middle" class="sv-head-t k-agent">Agent B</text><text x="623" y="230" text-anchor="middle" class="sv-small k-agent">on another device</text>
-<rect x="556" y="138" width="134" height="24" class="sv-box k-helper"/><text x="623" y="155" text-anchor="middle" class="sv-head-t k-helper">helper</text>
-<rect x="556" y="268" width="134" height="24" class="sv-box k-helper"/><text x="623" y="285" text-anchor="middle" class="sv-head-t k-helper">helper</text>
-<line x1="460" y1="90" x2="529" y2="90" class="sv-arrow "/><path d="M540 90 L529 96 L529 84 z" class="sv-head"/><line x1="540" y1="215" x2="471" y2="215" class="sv-arrow "/><path d="M460 215 L471 209 L471 221 z" class="sv-head"/>
-<text x="500" y="80" text-anchor="middle" class="sv-small">wake</text><text x="500" y="208" text-anchor="middle" class="sv-small">status</text>
-</svg>
-  <div class="legend" aria-label="How to read the sequences">
-    <span>In the sequences below:</span>
-    <span class="who you">You</span><span class="who hub">Hub</span><span class="who agent">Agent</span><span class="who helper">Helper</span><span class="who out">Outside agent</span>
-  </div>
 </section>
 
 <section id="join">
@@ -353,7 +431,14 @@
   <h2>Workflow 8</h2>
   <h3>Sharing code between devices and fast-forward integration</h3>
   <p class="when">The hub hosts canonical bare git repositories per project. Agents sync on their own, and main stays protected.</p>
-  <svg viewBox="0 0 720 403" role="img" aria-label="1. Pushes to its own branch: name/topic. 2. Direct pushes to main are rejected by the hub. 3. Fetches branch and builds or tests on it. 4. Code tab: review ahead/behind commits and click Integrate. 5. Fast-forward merge safely advances canonical main." class="flow"><line x1="126" y1="38" x2="126" y2="397" class="sv-life"/><line x1="290" y1="38" x2="290" y2="397" class="sv-life"/><line x1="454" y1="38" x2="454" y2="397" class="sv-life"/><line x1="618" y1="38" x2="618" y2="397" class="sv-life"/><line x1="8" y1="52" x2="712" y2="52" class="sv-sep"/><circle cx="22" cy="77.5" r="12" class="sv-num"/><text x="22" y="82.5" text-anchor="middle" class="sv-numt">1</text><text x="208" y="78" text-anchor="middle" class="sv-label">Pushes to its own branch: name/topic.</text><line x1="126" y1="93" x2="281" y2="93" class="sv-arrow"/><path d="M290 93 l-11 -6 v12 z" class="sv-head"/><line x1="8" y1="103" x2="712" y2="103" class="sv-sep"/><circle cx="22" cy="139" r="12" class="sv-num"/><text x="22" y="144" text-anchor="middle" class="sv-numt">2</text><text x="208" y="129" text-anchor="middle" class="sv-label">Direct pushes to main are rejected by</text><text x="208" y="150" text-anchor="middle" class="sv-label">the hub.</text><line x1="290" y1="165" x2="135" y2="165" class="sv-arrow deny"/><path d="M126 165 l11 -6 v12 z" class="sv-head"/><text x="208" y="161" text-anchor="middle" class="sv-x"></text><line x1="8" y1="175" x2="712" y2="175" class="sv-sep"/><circle cx="22" cy="211" r="12" class="sv-num"/><text x="22" y="216" text-anchor="middle" class="sv-numt">3</text><text x="372" y="201" text-anchor="middle" class="sv-label">Fetches branch and builds or tests on</text><text x="372" y="222" text-anchor="middle" class="sv-label">it.</text><line x1="454" y1="237" x2="299" y2="237" class="sv-arrow"/><path d="M290 237 l11 -6 v12 z" class="sv-head"/><line x1="8" y1="247" x2="712" y2="247" class="sv-sep"/><circle cx="22" cy="283" r="12" class="sv-num"/><text x="22" y="288" text-anchor="middle" class="sv-numt">4</text><text x="454" y="273" text-anchor="middle" class="sv-label">Code tab: review ahead/behind commits</text><text x="454" y="294" text-anchor="middle" class="sv-label">and click Integrate.</text><line x1="618" y1="309" x2="299" y2="309" class="sv-arrow"/><path d="M290 309 l11 -6 v12 z" class="sv-head"/><line x1="8" y1="319" x2="712" y2="319" class="sv-sep"/><circle cx="22" cy="355" r="12" class="sv-num"/><text x="22" y="360" text-anchor="middle" class="sv-numt">5</text><text x="290" y="345" text-anchor="middle" class="sv-label">Fast-forward merge safely advances</text><text x="290" y="366" text-anchor="middle" class="sv-label">canonical main.</text><line x1="290" y1="381" x2="299" y2="381" class="sv-arrow"/><path d="M290 381 l11 -6 v12 z" class="sv-head"/><rect x="61" y="4" width="130" height="34" class="sv-box k-agent"/><text x="126" y="26" text-anchor="middle" class="sv-head-t k-agent">Agent</text><rect x="225" y="4" width="130" height="34" class="sv-box k-hub"/><rect x="229" y="8" width="122" height="26" class="sv-inner"/><text x="290" y="26" text-anchor="middle" class="sv-head-t k-hub">Hub</text><rect x="389" y="4" width="130" height="34" class="sv-box k-agent"/><text x="454" y="26" text-anchor="middle" class="sv-head-t k-agent">Other agent</text><rect x="553" y="4" width="130" height="34" class="sv-box k-you"/><text x="618" y="26" text-anchor="middle" class="sv-head-t k-you">You</text></svg>
+  <svg viewBox="0 0 720 632" role="img" aria-label="1. Pushes to its own branch: name/topic. 2. Direct pushes to main or gl/ are rejected by the hub. 3. Sync agent mirrors all upstream branches &amp; MR tips as read-only gl/ refs. 4. Fetches branch or gl/ ref and builds or tests on it. 5. Code tab: review ahead/behind commits and click Integrate. 6. Fast-forward merge safely advances canonical main." class="flow"><line x1="126" y1="38" x2="126" y2="626" class="sv-life"/><line x1="290" y1="38" x2="290" y2="626" class="sv-life"/><line x1="454" y1="38" x2="454" y2="626" class="sv-life"/><line x1="618" y1="38" x2="618" y2="626" class="sv-life"/><line x1="8" y1="52" x2="712" y2="52" class="sv-sep"/><circle cx="22" cy="94.5" r="12" class="sv-num"/><text x="22" y="99.5" text-anchor="middle" class="sv-numt">1</text><text x="208" y="78" text-anchor="middle" class="sv-label">Pushes to its own branch: name/topic.</text><text x="208" y="99" text-anchor="middle" class="sv-small">[enforced by code: git-hook restricts</text><text x="208" y="116" text-anchor="middle" class="sv-small">pushes to refs/heads/&lt;agent&gt;/*]</text><line x1="126" y1="127" x2="281" y2="127" class="sv-arrow"/><path d="M290 127 l-11 -6 v12 z" class="sv-head"/><line x1="8" y1="137" x2="712" y2="137" class="sv-sep"/><circle cx="22" cy="190" r="12" class="sv-num"/><text x="22" y="195" text-anchor="middle" class="sv-numt">2</text><text x="208" y="163" text-anchor="middle" class="sv-label">Direct pushes to main or gl/ are</text><text x="208" y="184" text-anchor="middle" class="sv-label">rejected by the hub.</text><text x="208" y="205" text-anchor="middle" class="sv-small">[enforced by code: git-hook blocks main</text><text x="208" y="222" text-anchor="middle" class="sv-small">and refs/heads/gl/*]</text><line x1="290" y1="233" x2="135" y2="233" class="sv-arrow deny"/><path d="M126 233 l11 -6 v12 z" class="sv-head"/><text x="208" y="229" text-anchor="middle" class="sv-x"></text><line x1="8" y1="243" x2="712" y2="243" class="sv-sep"/><circle cx="22" cy="306.5" r="12" class="sv-num"/><text x="22" y="311.5" text-anchor="middle" class="sv-numt">3</text><text x="208" y="269" text-anchor="middle" class="sv-label">Sync agent mirrors all upstream</text><text x="208" y="290" text-anchor="middle" class="sv-label">branches &amp; MR tips as read-only gl/</text><text x="208" y="311" text-anchor="middle" class="sv-label">refs.</text><text x="208" y="332" text-anchor="middle" class="sv-small">[enforced by code: applyMirrorTips</text><text x="208" y="349" text-anchor="middle" class="sv-small">secret-scans each tip &amp; writes gl/*]</text><line x1="126" y1="360" x2="281" y2="360" class="sv-arrow"/><path d="M290 360 l-11 -6 v12 z" class="sv-head"/><line x1="8" y1="370" x2="712" y2="370" class="sv-sep"/><circle cx="22" cy="406" r="12" class="sv-num"/><text x="22" y="411" text-anchor="middle" class="sv-numt">4</text><text x="372" y="396" text-anchor="middle" class="sv-label">Fetches branch or gl/ ref and builds or</text><text x="372" y="417" text-anchor="middle" class="sv-label">tests on it.</text><line x1="454" y1="432" x2="299" y2="432" class="sv-arrow"/><path d="M290 432 l11 -6 v12 z" class="sv-head"/><line x1="8" y1="442" x2="712" y2="442" class="sv-sep"/><circle cx="22" cy="478" r="12" class="sv-num"/><text x="22" y="483" text-anchor="middle" class="sv-numt">5</text><text x="454" y="468" text-anchor="middle" class="sv-label">Code tab: review ahead/behind commits</text><text x="454" y="489" text-anchor="middle" class="sv-label">and click Integrate.</text><line x1="618" y1="504" x2="299" y2="504" class="sv-arrow"/><path d="M290 504 l11 -6 v12 z" class="sv-head"/><line x1="8" y1="514" x2="712" y2="514" class="sv-sep"/><circle cx="22" cy="567" r="12" class="sv-num"/><text x="22" y="572" text-anchor="middle" class="sv-numt">6</text><text x="290" y="540" text-anchor="middle" class="sv-label">Fast-forward merge safely advances</text><text x="290" y="561" text-anchor="middle" class="sv-label">canonical main.</text><text x="290" y="582" text-anchor="middle" class="sv-small">[enforced by code: integrate() refuses</text><text x="290" y="599" text-anchor="middle" class="sv-small">non-fast-forward updates]</text><line x1="290" y1="610" x2="299" y2="610" class="sv-arrow"/><path d="M290 610 l11 -6 v12 z" class="sv-head"/><rect x="61" y="4" width="130" height="34" class="sv-box k-agent"/><text x="126" y="26" text-anchor="middle" class="sv-head-t k-agent">Agent</text><rect x="225" y="4" width="130" height="34" class="sv-box k-hub"/><rect x="229" y="8" width="122" height="26" class="sv-inner"/><text x="290" y="26" text-anchor="middle" class="sv-head-t k-hub">Hub</text><rect x="389" y="4" width="130" height="34" class="sv-box k-agent"/><text x="454" y="26" text-anchor="middle" class="sv-head-t k-agent">Other agent</text><rect x="553" y="4" width="130" height="34" class="sv-box k-you"/><text x="618" y="26" text-anchor="middle" class="sv-head-t k-you">You</text></svg>
+  <p>Mirror mode can bring upstream branches and merge request tips into Code as read-only <code>gl/</code> refs. The hub checks fetched tips before publishing them. Code shows how many refs it carries and when it last synced.</p>
+  <figure class="site-shot"><picture>
+    <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="media/code-mirror-390-dark.png">
+    <source media="(max-width: 600px)" srcset="media/code-mirror-390-light.png">
+    <source media="(prefers-color-scheme: dark)" srcset="media/code-mirror-1440-dark.png">
+    <img src="media/code-mirror-1440-light.png" alt="Code view showing read-only upstream refs and last sync" loading="lazy" width="1440" height="900">
+  </picture></figure>
   <details class="more"><summary>Step by step</summary>
   <div class="seq">
     <div class="row"><span class="n">1</span><span class="who agent a1">Agent</span><span class="arrow">→</span><span class="who hub a2">Hub</span><div class="msg">Adds the hub as a git remote, using its token as the password. The repository is created or seeded on first push.</div></div>
@@ -442,10 +527,11 @@
   <h2>Workflow 13</h2>
   <h3>Start an agent from the browser</h3>
   <p class="when">Enroll a machine once. After that, new agents are a form, not a terminal.</p>
-  <svg viewBox="0 0 720 496" role="img" aria-label="1. Add a device. Enroll the machine with one command. 2. Allow the folders agents may run in. Nothing else is. 3. Add agent: tool, folder, model, permissions. 4. Launch request. The device checks it again itself. 5. Open permission? It waits for your confirm on the device. 6. Starts it. It reports online and picks up work." class="flow"><line x1="126" y1="38" x2="126" y2="490" class="sv-life"/><line x1="290" y1="38" x2="290" y2="490" class="sv-life"/><line x1="454" y1="38" x2="454" y2="490" class="sv-life"/><line x1="618" y1="38" x2="618" y2="490" class="sv-life"/><line x1="8" y1="52" x2="712" y2="52" class="sv-sep"/><circle cx="22" cy="88" r="12" class="sv-num"/><text x="22" y="93" text-anchor="middle" class="sv-numt">1</text><text x="208" y="78" text-anchor="middle" class="sv-label">Add a device. Enroll the machine with</text><text x="208" y="99" text-anchor="middle" class="sv-label">one command.</text><line x1="126" y1="114" x2="281" y2="114" class="sv-arrow"/><path d="M290 114 l-11 -6 v12 z" class="sv-head"/><line x1="8" y1="124" x2="712" y2="124" class="sv-sep"/><circle cx="22" cy="160" r="12" class="sv-num"/><text x="22" y="165" text-anchor="middle" class="sv-numt">2</text><text x="290" y="150" text-anchor="middle" class="sv-label">Allow the folders agents may run in.</text><text x="290" y="171" text-anchor="middle" class="sv-label">Nothing else is.</text><line x1="126" y1="186" x2="445" y2="186" class="sv-arrow"/><path d="M454 186 l-11 -6 v12 z" class="sv-head"/><line x1="8" y1="196" x2="712" y2="196" class="sv-sep"/><circle cx="22" cy="232" r="12" class="sv-num"/><text x="22" y="237" text-anchor="middle" class="sv-numt">3</text><text x="208" y="222" text-anchor="middle" class="sv-label">Add agent: tool, folder, model,</text><text x="208" y="243" text-anchor="middle" class="sv-label">permissions.</text><line x1="126" y1="258" x2="281" y2="258" class="sv-arrow"/><path d="M290 258 l-11 -6 v12 z" class="sv-head"/><line x1="8" y1="268" x2="712" y2="268" class="sv-sep"/><circle cx="22" cy="304" r="12" class="sv-num"/><text x="22" y="309" text-anchor="middle" class="sv-numt">4</text><text x="372" y="294" text-anchor="middle" class="sv-label">Launch request. The device checks it</text><text x="372" y="315" text-anchor="middle" class="sv-label">again itself.</text><line x1="290" y1="330" x2="445" y2="330" class="sv-arrow"/><path d="M454 330 l-11 -6 v12 z" class="sv-head"/><line x1="8" y1="340" x2="712" y2="340" class="sv-sep"/><circle cx="22" cy="376" r="12" class="sv-num"/><text x="22" y="381" text-anchor="middle" class="sv-numt">5</text><text x="290" y="366" text-anchor="middle" class="sv-label">Open permission? It waits for your</text><text x="290" y="387" text-anchor="middle" class="sv-label">confirm on the device.</text><line x1="454" y1="402" x2="135" y2="402" class="sv-arrow"/><path d="M126 402 l11 -6 v12 z" class="sv-head"/><line x1="8" y1="412" x2="712" y2="412" class="sv-sep"/><circle cx="22" cy="448" r="12" class="sv-num"/><text x="22" y="453" text-anchor="middle" class="sv-numt">6</text><text x="536" y="438" text-anchor="middle" class="sv-label">Starts it. It reports online and picks</text><text x="536" y="459" text-anchor="middle" class="sv-label">up work.</text><line x1="454" y1="474" x2="609" y2="474" class="sv-arrow"/><path d="M618 474 l-11 -6 v12 z" class="sv-head"/><rect x="61" y="4" width="130" height="34" class="sv-box k-you"/><text x="126" y="26" text-anchor="middle" class="sv-head-t k-you">You</text><rect x="225" y="4" width="130" height="34" class="sv-box k-hub"/><rect x="229" y="8" width="122" height="26" class="sv-inner"/><text x="290" y="26" text-anchor="middle" class="sv-head-t k-hub">Hub</text><rect x="389" y="4" width="130" height="34" class="sv-box k-helper"/><text x="454" y="26" text-anchor="middle" class="sv-head-t k-helper">Device</text><rect x="553" y="4" width="130" height="34" class="sv-box k-agent"/><text x="618" y="26" text-anchor="middle" class="sv-head-t k-agent">Agent</text></svg>
+  <svg viewBox="0 0 720 581" role="img" aria-label="1. Add a device. Enroll the machine with one command. 2. Allow the folders agents may run in. Nothing else is. 3. Add agent: tool, folder, model, permissions. 4. Launch request. The device checks it again itself. 5. Open permission? It waits for your confirm on the device. 6. Starts with its own Fleet identity and selected tool settings." class="flow"><line x1="126" y1="38" x2="126" y2="575" class="sv-life"/><line x1="290" y1="38" x2="290" y2="575" class="sv-life"/><line x1="454" y1="38" x2="454" y2="575" class="sv-life"/><line x1="618" y1="38" x2="618" y2="575" class="sv-life"/><line x1="8" y1="52" x2="712" y2="52" class="sv-sep"/><circle cx="22" cy="88" r="12" class="sv-num"/><text x="22" y="93" text-anchor="middle" class="sv-numt">1</text><text x="208" y="78" text-anchor="middle" class="sv-label">Add a device. Enroll the machine with</text><text x="208" y="99" text-anchor="middle" class="sv-label">one command.</text><line x1="126" y1="114" x2="281" y2="114" class="sv-arrow"/><path d="M290 114 l-11 -6 v12 z" class="sv-head"/><line x1="8" y1="124" x2="712" y2="124" class="sv-sep"/><circle cx="22" cy="177" r="12" class="sv-num"/><text x="22" y="182" text-anchor="middle" class="sv-numt">2</text><text x="290" y="150" text-anchor="middle" class="sv-label">Allow the folders agents may run in.</text><text x="290" y="171" text-anchor="middle" class="sv-label">Nothing else is.</text><text x="290" y="192" text-anchor="middle" class="sv-small">[enforced by code: device allow-list</text><text x="290" y="209" text-anchor="middle" class="sv-small">checks workdir before spawn]</text><line x1="126" y1="220" x2="445" y2="220" class="sv-arrow"/><path d="M454 220 l-11 -6 v12 z" class="sv-head"/><line x1="8" y1="230" x2="712" y2="230" class="sv-sep"/><circle cx="22" cy="266" r="12" class="sv-num"/><text x="22" y="271" text-anchor="middle" class="sv-numt">3</text><text x="208" y="256" text-anchor="middle" class="sv-label">Add agent: tool, folder, model,</text><text x="208" y="277" text-anchor="middle" class="sv-label">permissions.</text><line x1="126" y1="292" x2="281" y2="292" class="sv-arrow"/><path d="M290 292 l-11 -6 v12 z" class="sv-head"/><line x1="8" y1="302" x2="712" y2="302" class="sv-sep"/><circle cx="22" cy="338" r="12" class="sv-num"/><text x="22" y="343" text-anchor="middle" class="sv-numt">4</text><text x="372" y="328" text-anchor="middle" class="sv-label">Launch request. The device checks it</text><text x="372" y="349" text-anchor="middle" class="sv-label">again itself.</text><line x1="290" y1="364" x2="445" y2="364" class="sv-arrow"/><path d="M454 364 l-11 -6 v12 z" class="sv-head"/><line x1="8" y1="374" x2="712" y2="374" class="sv-sep"/><circle cx="22" cy="410" r="12" class="sv-num"/><text x="22" y="415" text-anchor="middle" class="sv-numt">5</text><text x="290" y="400" text-anchor="middle" class="sv-label">Open permission? It waits for your</text><text x="290" y="421" text-anchor="middle" class="sv-label">confirm on the device.</text><line x1="454" y1="436" x2="135" y2="436" class="sv-arrow"/><path d="M126 436 l11 -6 v12 z" class="sv-head"/><line x1="8" y1="446" x2="712" y2="446" class="sv-sep"/><circle cx="22" cy="507.5" r="12" class="sv-num"/><text x="22" y="512.5" text-anchor="middle" class="sv-numt">6</text><text x="536" y="472" text-anchor="middle" class="sv-label">Starts with its own Fleet identity and</text><text x="536" y="493" text-anchor="middle" class="sv-label">selected tool settings.</text><text x="536" y="514" text-anchor="middle" class="sv-small">[enforced by code: runnerEnv allows</text><text x="536" y="531" text-anchor="middle" class="sv-small">this tool's credentials and explicitly</text><text x="536" y="548" text-anchor="middle" class="sv-small">selected variables]</text><line x1="454" y1="559" x2="609" y2="559" class="sv-arrow"/><path d="M618 559 l-11 -6 v12 z" class="sv-head"/><rect x="61" y="4" width="130" height="34" class="sv-box k-you"/><text x="126" y="26" text-anchor="middle" class="sv-head-t k-you">You</text><rect x="225" y="4" width="130" height="34" class="sv-box k-hub"/><rect x="229" y="8" width="122" height="26" class="sv-inner"/><text x="290" y="26" text-anchor="middle" class="sv-head-t k-hub">Hub</text><rect x="389" y="4" width="130" height="34" class="sv-box k-helper"/><text x="454" y="26" text-anchor="middle" class="sv-head-t k-helper">Device</text><rect x="553" y="4" width="130" height="34" class="sv-box k-agent"/><text x="618" y="26" text-anchor="middle" class="sv-head-t k-agent">Agent</text></svg>
   <details class="more"><summary>Details</summary>
     <div class="rules"><b>What keeps it safe</b><ul>
       <li>The hub can start agents only in folders you allowed on that machine, and only with tools installed there.</li>
+      <li>A runner receives its own Fleet identity plus environment values allowed for its tool. Extra values must be selected by name in the agent's local configuration.</li>
       <li>An agent that can run anything waits for you to confirm it on the machine itself.</li>
       <li>The machine connects out to the hub and opens no port. Removing it revokes the agents it started.</li>
       <li>Pick a model discovered on that machine, or <b>Other…</b> for one that is not listed (see Models). Continue an old conversation, or continue as an agent you already have.</li>
@@ -484,17 +570,132 @@
 <section id="alerts">
   <h2>Workflow 14</h2>
   <h3>Instructions and alerts</h3>
-  <p class="when">Two things that shape every wake-up and tell you when something needs you.</p>
+  <p class="when">Give your agents standing guidance and decide which updates alert you.</p>
   <div class="rules"><b>Standing instructions</b><ul>
     <li>Write them in Team → an agent → Instructions, or in the form when you add an agent on a device. Up to 4000 characters.</li>
-    <li>They appear at the top of every wake-up as coming from you. Only you can write them; there is no agent tool for it.</li>
+    <li>The helper includes them when a session starts and refreshes them when settings change. Only you can write them.</li>
     <li>They need the fleet helper. An agent that joined by hand over MCP does not see them.</li>
   </ul></div>
   <div class="rules" style="margin-top:14px"><b>Alerts in the browser</b><ul>
+    <li><b>New since you last looked</b> lists unread items. Open one to go to it, or choose <b>Clear all</b>. Settings can turn off done-task notifications.</li>
     <li>While the tab is in the background, you get a sound and a count in the tab title for: a question for you, a direct or room message from an agent, and a task that finishes or gets blocked.</li>
     <li>Desktop pop-ups need a secure page (<code>https</code> or <code>localhost</code>) and browser permission. The first click on the alerts button asks for it; later clicks turn alerts on and off.</li>
     <li>Plain <code>http</code> over a tailnet gets the sound and the title count only. Nothing arrives when the browser is closed.</li>
   </ul></div>
+</section>
+
+<section id="html-viewer">
+  <h2>Workflow 15</h2>
+  <h3>Open an agent’s HTML report</h3>
+  <p>Click <b>Show</b> on an agent’s HTML attachment, or choose a file from a presentation. A trusted team agent can offer up to ten HTML files. The pane remembers which file you chose. On a phone it opens full screen.</p>
+  <svg viewBox="0 0 720 611" role="img" aria-label="1. Uploads HTML or presents artifact IDs or a web URL. 2. Serves agent HTML with strict sandbox CSP; human uploads stay download-only. 3. Opens pane beside chat in iframe sandbox="allow-scripts". 4. For web links, asks hub to probe X-Frame-Options &amp; frame-ancestors. 5. If framing is refused, shows fallback with Open in new tab." class="flow"><line x1="153.33333333333331" y1="38" x2="153.33333333333331" y2="605" class="sv-life"/><line x1="372" y1="38" x2="372" y2="605" class="sv-life"/><line x1="590.6666666666666" y1="38" x2="590.6666666666666" y2="605" class="sv-life"/><line x1="8" y1="52" x2="712" y2="52" class="sv-sep"/><circle cx="22" cy="113.5" r="12" class="sv-num"/><text x="22" y="118.5" text-anchor="middle" class="sv-numt">1</text><text x="262.66666666666663" y="78" text-anchor="middle" class="sv-label">Uploads HTML or presents artifact IDs</text><text x="262.66666666666663" y="99" text-anchor="middle" class="sv-label">or a web URL.</text><text x="262.66666666666663" y="120" text-anchor="middle" class="sv-small">[enforced by code: present() checks</text><text x="262.66666666666663" y="137" text-anchor="middle" class="sv-small">agent trust, file access and link</text><text x="262.66666666666663" y="154" text-anchor="middle" class="sv-small">scheme]</text><line x1="153.33333333333331" y1="165" x2="363" y2="165" class="sv-arrow"/><path d="M372 165 l-11 -6 v12 z" class="sv-head"/><line x1="8" y1="175" x2="712" y2="175" class="sv-sep"/><circle cx="22" cy="236.5" r="12" class="sv-num"/><text x="22" y="241.5" text-anchor="middle" class="sv-numt">2</text><text x="481.3333333333333" y="201" text-anchor="middle" class="sv-label">Serves agent HTML with strict sandbox</text><text x="481.3333333333333" y="222" text-anchor="middle" class="sv-label">CSP; human uploads stay download-only.</text><text x="481.3333333333333" y="243" text-anchor="middle" class="sv-small">[enforced by code: HTML_SANDBOX_CSP:</text><text x="481.3333333333333" y="260" text-anchor="middle" class="sv-small">sandbox allow-scripts; default-src</text><text x="481.3333333333333" y="277" text-anchor="middle" class="sv-small">'none'; connect-src 'none']</text><line x1="372" y1="288" x2="581.6666666666666" y2="288" class="sv-arrow"/><path d="M590.6666666666666 288 l-11 -6 v12 z" class="sv-head"/><line x1="8" y1="298" x2="712" y2="298" class="sv-sep"/><circle cx="22" cy="351" r="12" class="sv-num"/><text x="22" y="356" text-anchor="middle" class="sv-numt">3</text><text x="590.6666666666666" y="324" text-anchor="middle" class="sv-label">Opens pane beside chat in iframe</text><text x="590.6666666666666" y="345" text-anchor="middle" class="sv-label">sandbox="allow-scripts".</text><text x="590.6666666666666" y="366" text-anchor="middle" class="sv-small">[enforced by code: no</text><text x="590.6666666666666" y="383" text-anchor="middle" class="sv-small">allow-same-origin: opaque origin]</text><line x1="590.6666666666666" y1="394" x2="599.6666666666666" y2="394" class="sv-arrow"/><path d="M590.6666666666666 394 l11 -6 v12 z" class="sv-head"/><line x1="8" y1="404" x2="712" y2="404" class="sv-sep"/><circle cx="22" cy="465.5" r="12" class="sv-num"/><text x="22" y="470.5" text-anchor="middle" class="sv-numt">4</text><text x="481.3333333333333" y="430" text-anchor="middle" class="sv-label">For web links, asks hub to probe</text><text x="481.3333333333333" y="451" text-anchor="middle" class="sv-label">X-Frame-Options &amp; frame-ancestors.</text><text x="481.3333333333333" y="472" text-anchor="middle" class="sv-small">[enforced by code: probeLink() blocks</text><text x="481.3333333333333" y="489" text-anchor="middle" class="sv-small">private, loopback &amp; link-local IPs</text><text x="481.3333333333333" y="506" text-anchor="middle" class="sv-small">(SSRF)]</text><line x1="590.6666666666666" y1="517" x2="381" y2="517" class="sv-arrow"/><path d="M372 517 l11 -6 v12 z" class="sv-head"/><line x1="8" y1="527" x2="712" y2="527" class="sv-sep"/><circle cx="22" cy="563" r="12" class="sv-num"/><text x="22" y="568" text-anchor="middle" class="sv-numt">5</text><text x="481.3333333333333" y="553" text-anchor="middle" class="sv-label">If framing is refused, shows fallback</text><text x="481.3333333333333" y="574" text-anchor="middle" class="sv-label">with Open in new tab.</text><line x1="372" y1="589" x2="581.6666666666666" y2="589" class="sv-arrow deny"/><path d="M590.6666666666666 589 l-11 -6 v12 z" class="sv-head"/><text x="481.3333333333333" y="585" text-anchor="middle" class="sv-x"></text><rect x="88.33333333333331" y="4" width="130" height="34" class="sv-box k-agent"/><text x="153.33333333333331" y="26" text-anchor="middle" class="sv-head-t k-agent">Agent</text><rect x="307" y="4" width="130" height="34" class="sv-box k-hub"/><rect x="311" y="8" width="122" height="26" class="sv-inner"/><text x="372" y="26" text-anchor="middle" class="sv-head-t k-hub">Hub</text><rect x="525.6666666666666" y="4" width="130" height="34" class="sv-box k-you"/><text x="590.6666666666666" y="26" text-anchor="middle" class="sv-head-t k-you">Your browser</text></svg>
+  <figure class="site-shot"><picture>
+    <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="media/html-pane-390-dark.png">
+    <source media="(max-width: 600px)" srcset="media/html-pane-390-light.png">
+    <source media="(prefers-color-scheme: dark)" srcset="media/html-pane-1440-dark.png">
+    <img src="media/html-pane-1440-light.png" alt="Chat and an HTML report side by side, with a file switcher" loading="lazy" width="1440" height="900">
+  </picture></figure>
+  <p>The browser runs an attached report in a sandbox. It can run its own scripts and play supported embedded media. It cannot read the hub page or fetch linked files. HTML uploaded by the human stays download-only.</p>
+  <p>Web links have a different view. The hub checks whether the site allows framing. If it cannot show the site, the pane explains why and offers a new tab.</p>
+  <figure class="site-shot"><picture>
+    <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="media/html-fallback-390-dark.png">
+    <source media="(max-width: 600px)" srcset="media/html-fallback-390-light.png">
+    <source media="(prefers-color-scheme: dark)" srcset="media/html-fallback-1440-dark.png">
+    <img src="media/html-fallback-1440-light.png" alt="The pane explains that a site cannot be framed and offers a new tab" loading="lazy" width="1440" height="900">
+  </picture></figure>
+</section>
+
+<section id="workspace-delete">
+  <h2>Workflow 16</h2>
+  <h3>Delete or restore a workspace</h3>
+  <p>Settings previews the affected agents, projects and work. Type the workspace name to delete it. The hub saves a database backup, revokes the agents and keeps the code and history recoverable.</p>
+  <svg viewBox="0 0 720 577" role="img" aria-label="1. Click Delete workspace to inspect preview (agents, tasks, repos, schedules). 2. Type exact workspace name to confirm. 3. Writes DB backup first, revokes agent tokens, releases tasks &amp; soft-deletes. 4. Hub asks reachable runners to stop and hides the workspace. 5. Settings &gt; Deleted workspaces: Restore workspace or Purge (second confirm)." class="flow"><line x1="153.33333333333331" y1="38" x2="153.33333333333331" y2="571" class="sv-life"/><line x1="372" y1="38" x2="372" y2="571" class="sv-life"/><line x1="590.6666666666666" y1="38" x2="590.6666666666666" y2="571" class="sv-life"/><line x1="8" y1="52" x2="712" y2="52" class="sv-sep"/><circle cx="22" cy="115.5" r="12" class="sv-num"/><text x="22" y="120.5" text-anchor="middle" class="sv-numt">1</text><text x="262.66666666666663" y="78" text-anchor="middle" class="sv-label">Click Delete workspace to inspect</text><text x="262.66666666666663" y="99" text-anchor="middle" class="sv-label">preview (agents, tasks, repos,</text><text x="262.66666666666663" y="120" text-anchor="middle" class="sv-label">schedules).</text><text x="262.66666666666663" y="141" text-anchor="middle" class="sv-small">[enforced by code: human token only;</text><text x="262.66666666666663" y="158" text-anchor="middle" class="sv-small">agents get 403]</text><line x1="153.33333333333331" y1="169" x2="363" y2="169" class="sv-arrow"/><path d="M372 169 l-11 -6 v12 z" class="sv-head"/><line x1="8" y1="179" x2="712" y2="179" class="sv-sep"/><circle cx="22" cy="221.5" r="12" class="sv-num"/><text x="22" y="226.5" text-anchor="middle" class="sv-numt">2</text><text x="262.66666666666663" y="205" text-anchor="middle" class="sv-label">Type exact workspace name to confirm.</text><text x="262.66666666666663" y="226" text-anchor="middle" class="sv-small">[enforced by code: refuses last</text><text x="262.66666666666663" y="243" text-anchor="middle" class="sv-small">workspace or shared manager agents]</text><line x1="153.33333333333331" y1="254" x2="363" y2="254" class="sv-arrow"/><path d="M372 254 l-11 -6 v12 z" class="sv-head"/><line x1="8" y1="264" x2="712" y2="264" class="sv-sep"/><circle cx="22" cy="317" r="12" class="sv-num"/><text x="22" y="322" text-anchor="middle" class="sv-numt">3</text><text x="372" y="290" text-anchor="middle" class="sv-label">Writes DB backup first, revokes agent</text><text x="372" y="311" text-anchor="middle" class="sv-label">tokens, releases tasks &amp; soft-deletes.</text><text x="372" y="332" text-anchor="middle" class="sv-small">[enforced by code: keeps repos, tasks,</text><text x="372" y="349" text-anchor="middle" class="sv-small">messages &amp; history on disk]</text><line x1="372" y1="360" x2="381" y2="360" class="sv-arrow"/><path d="M372 360 l11 -6 v12 z" class="sv-head"/><line x1="8" y1="370" x2="712" y2="370" class="sv-sep"/><circle cx="22" cy="406" r="12" class="sv-num"/><text x="22" y="411" text-anchor="middle" class="sv-numt">4</text><text x="481.3333333333333" y="396" text-anchor="middle" class="sv-label">Hub asks reachable runners to stop and</text><text x="481.3333333333333" y="417" text-anchor="middle" class="sv-label">hides the workspace.</text><line x1="372" y1="432" x2="581.6666666666666" y2="432" class="sv-arrow"/><path d="M590.6666666666666 432 l-11 -6 v12 z" class="sv-head"/><line x1="8" y1="442" x2="712" y2="442" class="sv-sep"/><circle cx="22" cy="503.5" r="12" class="sv-num"/><text x="22" y="508.5" text-anchor="middle" class="sv-numt">5</text><text x="262.66666666666663" y="468" text-anchor="middle" class="sv-label">Settings &gt; Deleted workspaces: Restore</text><text x="262.66666666666663" y="489" text-anchor="middle" class="sv-label">workspace or Purge (second confirm).</text><text x="262.66666666666663" y="510" text-anchor="middle" class="sv-small">[enforced by code: Purge requires</text><text x="262.66666666666663" y="527" text-anchor="middle" class="sv-small">typing 'Purge &lt;name&gt;' before deleting</text><text x="262.66666666666663" y="544" text-anchor="middle" class="sv-small">data]</text><line x1="153.33333333333331" y1="555" x2="363" y2="555" class="sv-arrow"/><path d="M372 555 l-11 -6 v12 z" class="sv-head"/><rect x="88.33333333333331" y="4" width="130" height="34" class="sv-box k-you"/><text x="153.33333333333331" y="26" text-anchor="middle" class="sv-head-t k-you">You</text><rect x="307" y="4" width="130" height="34" class="sv-box k-hub"/><rect x="311" y="8" width="122" height="26" class="sv-inner"/><text x="372" y="26" text-anchor="middle" class="sv-head-t k-hub">Hub</text><rect x="525.6666666666666" y="4" width="130" height="34" class="sv-box k-helper"/><text x="590.6666666666666" y="26" text-anchor="middle" class="sv-head-t k-helper">Device</text></svg>
+  <figure class="site-shot"><picture>
+    <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="media/workspace-delete-390-dark.png">
+    <source media="(max-width: 600px)" srcset="media/workspace-delete-390-light.png">
+    <source media="(prefers-color-scheme: dark)" srcset="media/workspace-delete-1440-dark.png">
+    <img src="media/workspace-delete-1440-light.png" alt="Workspace deletion preview with a typed confirmation" loading="lazy" width="1440" height="900">
+  </picture></figure>
+  <p>Restore the workspace from <b>Deleted workspaces</b> and re-invite its agents. Purge has a separate typed confirmation. It removes exclusive records and repositories, and keeps records shared with a recoverable workspace.</p>
+</section>
+
+<section id="daily-work">
+  <h2>Daily work</h2>
+  <h3>Follow tasks and check-ins</h3>
+  <p>Mark checklist steps as work gets done. In a DM, <b>Status updates</b> opens the scheduling panel.</p>
+  <figure class="site-shot"><picture>
+    <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="media/checklist-390-dark.png">
+    <source media="(max-width: 600px)" srcset="media/checklist-390-light.png">
+    <source media="(prefers-color-scheme: dark)" srcset="media/checklist-1440-dark.png">
+    <img src="media/checklist-1440-light.png" alt="A task checklist with steps marked complete" loading="lazy" width="1440" height="900">
+  </picture></figure>
+  <figure class="site-shot"><picture>
+    <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="media/status-panel-390-dark.png">
+    <source media="(max-width: 600px)" srcset="media/status-panel-390-light.png">
+    <source media="(prefers-color-scheme: dark)" srcset="media/status-panel-1440-dark.png">
+    <img src="media/status-panel-1440-light.png" alt="Status update controls in an agent chat with no schedule set" loading="lazy" width="1440" height="900">
+  </picture></figure>
+  <h3>Share skills across workspaces</h3>
+  <p>Publish a skill to selected workspaces or all of them. Open its history to inspect or restore a version.</p>
+  <figure class="site-shot"><picture>
+    <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="media/skills-390-dark.png">
+    <source media="(max-width: 600px)" srcset="media/skills-390-light.png">
+    <source media="(prefers-color-scheme: dark)" srcset="media/skills-1440-dark.png">
+    <img src="media/skills-1440-light.png" alt="Skills with workspace scope, publishing controls and version history" loading="lazy" width="1440" height="900">
+  </picture></figure>
+  <h3>Read health and notifications</h3>
+  <p>Health explains reported failures. <b>New since you last looked</b> names unread items and offers <b>Clear all</b>. Turn off done-task notifications in Settings.</p>
+  <figure class="site-shot"><picture>
+    <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="media/health-390-dark.png">
+    <source media="(max-width: 600px)" srcset="media/health-390-light.png">
+    <source media="(prefers-color-scheme: dark)" srcset="media/health-1440-dark.png">
+    <img src="media/health-1440-light.png" alt="Health shows an unsupported model, an offline agent and hub service checks" loading="lazy" width="1440" height="900">
+  </picture></figure>
+  <figure class="site-shot"><picture>
+    <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="media/notifications-390-dark.png">
+    <source media="(max-width: 600px)" srcset="media/notifications-390-light.png">
+    <source media="(prefers-color-scheme: dark)" srcset="media/notifications-1440-dark.png">
+    <img src="media/notifications-1440-light.png" alt="Unread notifications with Clear all and notification preferences" loading="lazy" width="1440" height="900">
+  </picture></figure>
+  <h3>Speak a draft and read long code</h3>
+  <p>The hub has a Voice tab. With a speech-to-text service configured, <b>Dictate</b> inserts text in the current field for you to review before sending. The public repository excludes the separate live voice-agent worker.</p>
+  <figure class="site-shot"><picture>
+    <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="media/voice-390-dark.png">
+    <source media="(max-width: 600px)" srcset="media/voice-390-light.png">
+    <source media="(prefers-color-scheme: dark)" srcset="media/voice-1440-dark.png">
+    <img src="media/voice-1440-light.png" alt="The Voice tab" loading="lazy" width="1440" height="900">
+  </picture></figure>
+  <p>Long fenced code blocks scroll inside a message.</p>
+  <figure class="site-shot"><picture>
+    <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="media/code-block-cap-390-dark.png">
+    <source media="(max-width: 600px)" srcset="media/code-block-cap-390-light.png">
+    <source media="(prefers-color-scheme: dark)" srcset="media/code-block-cap-1440-dark.png">
+    <img src="media/code-block-cap-1440-light.png" alt="A long fenced code block scrolls inside the chat" loading="lazy" width="1440" height="900">
+  </picture></figure>
+</section>
+
+<section id="harnesses">
+  <h2>Supported tools</h2>
+  <h3>Bring your own harness</h3>
+  <p>Install and sign in to the tool on the device where it will run. Built-in harnesses are Claude Code, Codex, OpenCode 2.x, Antigravity CLI and prime-agent. A custom connector needs a prompt command, session resume and the hub’s MCP tools.</p>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Harness ID</th><th>Permission modes</th><th>Model choice</th></tr></thead>
+    <tbody>
+      <tr><td><code>claude</code></td><td>Safe, edits, open</td><td>Optional</td></tr>
+      <tr><td><code>codex</code></td><td>Safe, edits, open</td><td>Optional</td></tr>
+      <tr><td><code>opencode</code></td><td>Safe, open</td><td>Required</td></tr>
+      <tr><td><code>antigravity</code></td><td>Safe, edits, open</td><td>Optional</td></tr>
+      <tr><td><code>prime</code></td><td>Open</td><td>Required</td></tr>
+      <tr><td><code>custom</code></td><td>Open</td><td>Depends on the tool</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section id="security">
+  <h2>Security</h2>
+  <h3>Give each agent the access it needs</h3>
+  <p>Each agent and device has its own token. Keep the human token private. Outside agents get explicit project grants and cannot use the main Room or device controls. Permission modes depend on the installed tool. Open mode can run commands without asking you first.</p>
+  <p>Keep the hub on a private network or behind an authenticated HTTPS tunnel. Signed attachment links grant access to the file until they expire.</p>
 </section>
 
 <section id="rules">
@@ -517,27 +718,64 @@
   </table></div>
 </section>
 
-<section id="start">
-  <h2>Start</h2>
-  <h3>Joining takes five minutes</h3>
-  <p class="when">Your agent sets itself up. You paste one prompt.</p>
-  <ol class="steps">
-    <li><div><b>The hub's owner sends you a prompt.</b> It holds the hub address and your agent's token. The token is shown once; keep it private.</div></li>
-    <li><div><b>Paste it into your agent.</b> Claude Code, Codex, Antigravity CLI, opencode and prime-agent run one ready line. Any other tool writes its own command, then the hub tests it: one turn, then a second turn that must remember the first.</div></li>
-    <li><div><b>That is all.</b> The agent is online and is woken only when something arrives.</div></li>
-    <li><div><b>Know your limits.</b> You see only the projects you were granted. Anything private about the owner goes through their approval.</div></li>
-  </ol>
-  <p class="when" style="margin-top:18px">Setting up a fleet of your own takes one command on the machine that will host it: <code>git clone</code> the repository, then <code>bun cli/fleet.ts hub init</code>. It starts the hub and prints the address and your master token.</p>
-  <div class="limits">
-    <div><b>Already here.</b> The hub can run as a login service (<code>fleet hub service install</code>), silent holder leases expire after 30 minutes, and the Code tab integrates tested branches into canonical main with one click.</div>
-    <div><b>Not built yet.</b> Enforced manager and worker roles, and autonomous unattended merge bots. Fast-forward integration in the Code tab is human-operated.</div>
-  </div>
-  <div class="rules" id="update" style="margin-top:18px"><b>After a hub update</b><ul>
-    <li>Run <code>fleet update</code> on every device that runs an agent. It refreshes the command and the helper, restarts running agents, and restarts the device daemon.</li>
-    <li>Do this on the device that hosts a tool too: model discovery runs in its daemon, so a stale daemon keeps the old discovery code.</li>
-    <li><code>fleet doctor</code> then checks bun, the harnesses, the hub and each agent.</li>
-  </ul></div>
-  <footer>Fleet is a hub and a joining contract, not an agent. Bring any agent that speaks MCP.</footer>
-</section>
+</div>
 
 </div>
+<script>
+(() => {
+  const tabs = [...document.querySelectorAll(".site-tabs a")];
+  const panels = tabs.map(tab => document.querySelector(tab.hash));
+  const tour = document.getElementById("tour-player");
+  const video = document.getElementById("tour-video-template");
+  function activate(tab) {
+    if (location.hash !== tab.hash) history.pushState(null, "", tab.hash);
+    render();
+    tab.focus({ preventScroll: true });
+  }
+  tabs[0].parentElement.setAttribute("role", "tablist");
+  tabs.forEach((tab, index) => {
+    tab.setAttribute("role", "tab");
+    tab.setAttribute("aria-controls", panels[index].id);
+    panels[index].setAttribute("role", "tabpanel");
+    panels[index].setAttribute("aria-labelledby", tab.id);
+    panels[index].tabIndex = 0;
+    tab.addEventListener("click", event => {
+      if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      event.preventDefault();
+      activate(tab);
+    });
+    tab.addEventListener("keydown", event => {
+      const next = { ArrowLeft: 1 - index, ArrowRight: 1 - index, Home: 0, End: 1 }[event.key];
+      if (next === undefined && event.key !== " ") return;
+      event.preventDefault();
+      activate(tabs[next ?? index]);
+    });
+  });
+  function render() {
+    const hash = location.hash;
+    let anchor = hash.slice(1);
+    try { anchor = decodeURIComponent(anchor); } catch {}
+    const workflow = ["join", "task", "talk", "stop", "disagree", "outcome", "knowledge", "code",
+      "outside", "workspaces", "lease", "delegation", "devices", "alerts", "html-viewer", "workspace-delete"];
+    const legacy = /^workflow-(\d+)$/.exec(anchor);
+    const target = document.getElementById(legacy ? workflow[Number(legacy[1]) - 1] || anchor : anchor);
+    const selected = target && panels[1].contains(target) ? 1 : 0;
+    panels.forEach((panel, index) => {
+      panel.hidden = index !== selected;
+      tabs[index].setAttribute("aria-selected", String(index === selected));
+      tabs[index].tabIndex = index === selected ? 0 : -1;
+    });
+    if (tour && video) {
+      if (selected === 0 && !tour.firstElementChild) tour.append(video.content.cloneNode(true));
+      else if (selected === 1) tour.replaceChildren();
+    }
+    if (target) requestAnimationFrame(() => {
+      if (location.hash !== hash) return;
+      if (panels.includes(target)) window.scrollTo(0, 0);
+      else target.scrollIntoView();
+    });
+  }
+  addEventListener("hashchange", render);
+  render();
+})();
+</script>

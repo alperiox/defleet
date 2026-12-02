@@ -173,3 +173,56 @@ test("human and you cannot be registered through either agent creation route", a
   }
   expect(store.listAgents().some(a => ["human", "you"].includes(a.name))).toBe(false);
 });
+
+test("GET /api/tasks/:id loads full task details, events, evidence, and artifacts on demand; done tasks drop large fields from /api/state", async () => {
+  const made = await (await fetch(`${base}/api/tasks`, {
+    method: "POST",
+    headers: auth,
+    body: JSON.stringify({
+      title: "Detail on demand",
+      project: "kapi",
+      description: "Detailed description of the task",
+      acceptance: "Acceptance criteria for on-demand loading",
+    }),
+  })).json() as any;
+
+  // Active task: carries description in /api/state
+  let s = await (await fetch(`${base}/api/state`, { headers: auth })).json();
+  let inState = s.tasks.find((t: any) => t.id === made.id);
+  expect(inState.description).toBe("Detailed description of the task");
+  expect(inState.acceptance).toBe("Acceptance criteria for on-demand loading");
+
+  // Mark task done
+  const doneRes = await fetch(`${base}/api/tasks/${made.id}/status`, {
+    method: "POST",
+    headers: auth,
+    body: JSON.stringify({ status: "done", note: "finished" }),
+  });
+  expect(doneRes.status).toBe(200);
+
+  // Done task: dropped from /api/state to trim payload
+  s = await (await fetch(`${base}/api/state`, { headers: auth })).json();
+  inState = s.tasks.find((t: any) => t.id === made.id);
+  expect(inState.status).toBe("done");
+  expect(inState.description).toBe("");
+  expect(inState.acceptance).toBe("");
+
+  // GET /api/tasks/:id fetches full detail on demand by id or by key
+  const byId = await fetch(`${base}/api/tasks/${made.id}`, { headers: auth });
+  expect(byId.status).toBe(200);
+  const detail = await byId.json() as any;
+  expect(detail.task.id).toBe(made.id);
+  expect(detail.task.key).toBe(made.key);
+  expect(detail.task.description).toBe("Detailed description of the task");
+  expect(detail.task.acceptance).toBe("Acceptance criteria for on-demand loading");
+  expect(Array.isArray(detail.events)).toBe(true);
+  expect(detail.events.some((e: any) => e.text.includes("finished"))).toBe(true);
+
+  // Lookup by key works too
+  const byKey = await fetch(`${base}/api/tasks/${made.key}`, { headers: auth });
+  expect(byKey.status).toBe(200);
+  expect((await byKey.json() as any).task.id).toBe(made.id);
+
+  // Missing task returns 404
+  expect((await fetch(`${base}/api/tasks/NONEXISTENT-999`, { headers: auth })).status).toBe(404);
+});

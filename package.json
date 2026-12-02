@@ -9,6 +9,10 @@
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",
     "hono": "^4.13.14",
+    "katex": "^0.19.1",
+    "livekit-client": "^2.23.0",
+    "livekit-server-sdk": "^2.19.2",
+    "mermaid": "^12.3.0",
     "zod": "^4.6.7"
   },
   "devDependencies": {

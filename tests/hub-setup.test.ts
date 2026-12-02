@@ -40,6 +40,8 @@ test("hub init sets everything up, starts the hub, signs this machine in, and sh
   expect(r.out).toContain(token);                                    // the person is shown it, once, at the end
   expect(r.out).toContain(`http://127.0.0.1:${port}`);
   expect(r.out).toMatch(/install\.sh/);                              // and how to add another device
+  expect(r.out).toMatch(/Devices/);                                   // AGEN-148: the README starts agents from Devices in the web UI; the closing text names that route as well as `fleet agent add`
+  expect(r.out).toMatch(/fleet agent add/);
   expect(statSync(`${data}/human-token`).mode & 0o077).toBe(0);
   const res = await fetch(`http://127.0.0.1:${port}/api/state`, { headers: { Authorization: `Bearer ${token}` } });
   expect(res.status).toBe(200);

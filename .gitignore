@@ -6,3 +6,12 @@ fleet.db-shm
 progress.md
 .local/
 data/
+
+# Local dictation runtime and downloaded model weights
+.venv-stt/
+.models/
+# TTS runtime (venv lives next to the hub deploy dir; weights live in ~/agent-fleet/models)
+.venv-tts/
+voice-data/
+# Measurement artifacts and captured previews are evidence uploads, never git content
+artifacts/

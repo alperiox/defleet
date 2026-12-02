@@ -1,4 +1,5 @@
-import { test, expect } from 'bun:test';
+import { expect } from 'bun:test';
+import { test } from "./slow";
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { ensureRepo, seedRepo, integrate, repoStatus, maintainRepos } from '../src/git';
@@ -25,9 +26,9 @@ test('hook refuses own branch delete, tags, force, blob/push/project/total quota
  expect((await repoStatus(data,'demo')).branches.some(b=>b.name==='alice/quota')).toBe(false);
 });
 
-test('helper canonical identity survives resumed trusted turns and is absent in quarantine',async()=>{
+test('helper canonical identity is sent on first trusted turn only',async()=>{
  const{buildPrompt}=await import('../helper/fleet-helper');const cfg={project:'demo',branch:'alice/DEMO-1',base:'a'.repeat(40),workdir:'/allowed/worktree',hubUrl:'https://fleet.example',harness:'codex'} as any;
- const prompt=buildPrompt([],cfg,null);expect(prompt).toContain('Work in a worktree of the hub repo and push your branch to the hub');expect(prompt).toContain('main@'+'a'.repeat(40));expect(prompt).toContain('/allowed/worktree');expect(buildPrompt([],cfg,null,'quarantine')).not.toContain('/allowed/worktree');const existing={...cfg,project:undefined,codebases:[{project:'demo',main:'b'.repeat(40)}]};expect(buildPrompt([],existing,null)).toContain('has canonical main@'+'b'.repeat(40));expect(buildPrompt([],existing,null,'quarantine')).not.toContain('fleet.example/git');
+ const prompt=buildPrompt([],cfg,"Fleet rules");expect(buildPrompt([],cfg,null)).not.toContain("/allowed/worktree");expect(prompt).toContain('Work in a worktree of the hub repo and push your branch to the hub');expect(prompt).toContain('main@'+'a'.repeat(40));expect(prompt).toContain('/allowed/worktree');expect(buildPrompt([],cfg,null,'quarantine')).not.toContain('/allowed/worktree');const existing={...cfg,project:undefined,codebases:[{project:'demo',main:'b'.repeat(40)}]};expect(buildPrompt([],existing,'Fleet rules')).toContain('has canonical main@'+'b'.repeat(40));expect(buildPrompt([],existing,null,'quarantine')).not.toContain('fleet.example/git');
 });
 
 test('migration copies tags and discards only the three obsolete staging refs',async()=>{

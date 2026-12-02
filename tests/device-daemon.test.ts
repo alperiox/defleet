@@ -1,4 +1,5 @@
-import { test, expect, afterAll } from "bun:test";
+import { expect, afterAll } from "bun:test";
+import { test } from "./slow";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { createApp } from "../src/app";
@@ -105,6 +106,26 @@ test("an open-permission launch waits for a person at the device; confirming it 
   expect(final).toMatchObject({ status: "done" });
   expect(JSON.parse(readFileSync(`${home}/agents/from-the-ui.json`, "utf8"))).toMatchObject({ harness: "custom", workdir: work, permissions: "open" });
   await until("agent online", async () => { const a = (await state()).agents.find((x: any) => x.name === "from-the-ui"); return !!a && Date.now() - a.lastSeen < 40000; }, 30000);
+}, 90000);
+
+test("a human message restarts an existing offline agent after fresh open-permission confirmation", async () => {
+  const a = store.listAgents().find(a => a.name === "from-the-ui")!;
+  const before = JSON.parse(readFileSync(`${home}/agents/from-the-ui.json`, "utf8"));
+  expect((await fleet("stop", a.name)).code).toBe(0);
+  store.db.query("UPDATE agents SET last_seen = 0 WHERE id = ?").run(a.id);
+  store.setAutoStart(a.id, true);
+  const message = hub.humanDm(a.name, "Restart and handle this queued human message.");
+  const request = store.agentStartRequests(a.id).at(-1)!;
+  expect(request.kind).toBe("start");
+  await until("restart awaiting fresh local confirmation", () => store.getDeviceRequest(request.id)?.status === "awaiting-confirmation");
+  expect(hub.deliveryFor(message)[0].state).toBe("queued");
+  expect((await fleet("device", "confirm", request.id.slice(0, 8))).code).toBe(0);
+  await until("restart done", () => store.getDeviceRequest(request.id)?.status === "done", 40000);
+  await until("restarted runner receives message", () => hub.deliveryFor(message)[0].state !== "queued", 30000);
+  const after = JSON.parse(readFileSync(`${home}/agents/from-the-ui.json`, "utf8"));
+  expect(after.token).toBe(before.token); expect(after.name).toBe(before.name);
+  expect(store.agentByToken(before.token)?.id).toBe(a.id);
+  expect(store.agentStartRequests(a.id)).toHaveLength(1);
 }, 90000);
 
 test("the device checks every request itself: a folder outside what it allows is refused even if the hub asked", async () => {

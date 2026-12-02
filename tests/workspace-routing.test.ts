@@ -4,7 +4,7 @@ import { routeProblem, workspaceOfUpdate, splitUpdates, beepDue, workspaceLabel,
 const scope = { agents: ["claude-1", "codex-1"], tasks: ["AGEN-39", "AGEN-2"], chats: ["claude-1~codex-1"] };
 
 test("universal views survive a workspace switch; a DM, task or agent chat of another workspace does not", () => {
-  for (const view of ["inbox", "room", "tasks", "team", "devices", "usage", "access", "code", "settings", "knowledge", "activity"]) {
+  for (const view of ["inbox", "room", "tasks", "team", "devices", "usage", "access", "code", "settings", "knowledge", "activity", "voice"]) {
     expect(routeProblem({ view, arg: "" }, scope)).toBeNull();
   }
   expect(routeProblem({ view: "dm", arg: "claude-1" }, scope)).toBeNull();

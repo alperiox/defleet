@@ -1,4 +1,5 @@
-import { test, expect, afterAll, beforeEach } from "bun:test";
+import { expect, afterAll, beforeEach } from "bun:test";
+import { test } from "./slow";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { createApp } from "../src/app";

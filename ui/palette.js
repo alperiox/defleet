@@ -69,6 +69,7 @@ export function parseCommand(query) {
   const arg = cut < 0 ? "" : rest.slice(cut + 1).trim();
   const kind = VERB_KIND[verb];
   if (verb === "schedule" || verb === "checkins") return { kind: "key", arg: arg || "Status updates" };
+  if (verb === "dictate") return { kind: "key", arg: arg || "Dictate" };
   if (verb === "tour") return { kind: "key", arg: arg || "tour" };
   return kind ? { kind, arg } : { kind: null, arg: rest.trim() };
 }

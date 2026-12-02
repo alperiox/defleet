@@ -73,8 +73,20 @@ try {
     const message = pulled.items.find((i: any) => i.type === "message") as any;
     check(message.message.attachments.length === 4, "agent wake is missing attachment metadata");
     const prompt = buildPrompt([message], { harness: "claude", workdir: output } as HelperConfig, null);
-    check(prompt.includes("brief.pdf") && prompt.includes("application/pdf") && prompt.includes("download '") && prompt.includes("cannot read this format"), "missing helper guidance");
-    const art = message.message.attachments.find((x: any) => x.name === "brief.pdf");
+    const messageId = Number(prompt.match(/get_message (\d+)/)?.[1]);
+    check(messageId === message.message.id && prompt.includes("download <artifact-id> --out <chosen-path>") &&
+      prompt.includes("cannot read this format") && !prompt.includes("brief.pdf"), "missing resumed helper guidance");
+    const messageResponse = await app.request("/mcp", {
+      method: "POST",
+      headers: { authorization: "Bearer " + a.token, "content-type": "application/json", accept: "application/json, text/event-stream" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "get_message", arguments: { id: messageId } } }),
+    });
+    const { result } = await messageResponse.json() as { result: { isError?: boolean; content: { text: string }[] } };
+    check(messageResponse.ok && result && !result.isError, "get_message failed");
+    const fetched = JSON.parse(result.content[0].text);
+    check(fetched.attachments.length === 4, "get_message omitted attachment references");
+    const art = fetched.attachments.find((x: any) => x.name === "brief.pdf");
+    check(art?.mime === "application/pdf" && art?.id === message.message.attachments.find((x: any) => x.name === "brief.pdf")?.id, "get_message lost attachment metadata");
     const originalFetch = globalThis.fetch;
     try {
       globalThis.fetch = ((url: string | URL | Request, init?: RequestInit) => app.fetch(new Request(url, init))) as typeof fetch;

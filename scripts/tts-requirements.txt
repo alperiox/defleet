@@ -1,0 +1,4 @@
+numpy>=1.26,<3
+huggingface_hub>=0.27,<2
+supertonic>=1.0   # default engine (Supertonic 3, ONNX CPU, OpenRAIL-M); weights download into the Hugging Face cache on first start
+onnxruntime>=1.20

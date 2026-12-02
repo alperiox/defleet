@@ -7,8 +7,16 @@ export interface SecurityOptions { trustProxy?: boolean; allowQueryToken?: boole
 const FAILURE_WINDOW_MS = 60_000, FAILURE_LIMIT = 10, TICKET_TTL_MS = 60_000;
 const authenticatedPath = /^\/(?:api|mcp|device|agent|artifacts|git)(?:\/|$)/;
 
-export function uiCsp(nonce?: string): string {
-  return `default-src 'self'; script-src 'self'${nonce ? ` 'nonce-${nonce}'` : ""}; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'`;
+export function uiCsp(nonce?: string, voiceUrl?: string): string {
+  let voiceOrigins = '';
+  if (voiceUrl) {
+    const url = new URL(voiceUrl);
+    if (['wss:', 'ws:'].includes(url.protocol)) {
+      voiceOrigins = ` ${url.origin} ${url.origin.replace(/^ws/, 'http')}`;
+      if(url.hostname.endsWith('.livekit.cloud')) voiceOrigins += ' wss://*.livekit.cloud https://*.livekit.cloud';
+    }
+  }
+  return `default-src 'self'; script-src 'self'${nonce ? ` 'nonce-${nonce}'` : ""}; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob: data:; connect-src 'self'${voiceOrigins}; font-src 'self'; object-src 'none'; base-uri 'none'; frame-src https: http:; frame-ancestors 'none'; form-action 'self'`;
 }
 
 /** A process-local, bounded, single-use capability for just the human SSE endpoint. */
@@ -41,6 +49,9 @@ export function mountSecurity(app: Hono, options: SecurityOptions = {}) {
     c.header("Referrer-Policy", "no-referrer");
     c.header("Content-Security-Policy", uiCsp());
     if (options.trustProxy && c.req.header("x-forwarded-proto") === "https") c.header("Strict-Transport-Security", "max-age=31536000");
+    // A CDN in front of the hub (Cloudflare) caches .js by extension for hours and ignores "no-cache", so a deploy could
+    // leave the page loading old modules. The UI modules, the service worker and the manifest must never be cached by an edge.
+    if (c.req.method === "GET" && /^\/[\w.-]+\.(?:js|webmanifest)$/.test(c.req.path)) { await next(); c.res.headers.set("Cache-Control", "no-store"); return; }
     if (!authenticatedPath.test(c.req.path)) return next();
     // server.ts supplies the socket address; forwarding headers are inert unless explicitly trusted.
     const forwarded = c.req.header("cf-connecting-ip");

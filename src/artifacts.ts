@@ -5,14 +5,18 @@ import { mkdirSync, rmSync, statSync } from "node:fs";
 import type { Context, Hono } from "hono";
 import { HUMAN } from "./hub";
 import type { Hub } from "./hub";
-import type { Artifact, ArtifactKind, Store } from "./store";
+import type { Agent, Artifact, ArtifactKind, Store } from "./store";
 
 const KINDS: ArtifactKind[] = ["report", "screenshot", "video", "file"];
 const MIME: Record<string, string> = {
   png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp", svg: "image/svg+xml",
   mp4: "video/mp4", webm: "video/webm", mov: "video/quicktime", md: "text/markdown; charset=utf-8", txt: "text/plain; charset=utf-8",
-  json: "application/json", html: "text/plain; charset=utf-8", pdf: "application/pdf", log: "text/plain; charset=utf-8",
+  json: "application/json", html: "text/html; charset=utf-8", pdf: "application/pdf", log: "text/plain; charset=utf-8",
 };
+// An agent's HTML report may be shown in a sandboxed frame beside the chat. Human uploads never are: they stay download-only.
+// The policy gives the page an opaque origin (no hub storage, cookies or API as the human), allows inline script and style, and blocks every network request, form, popup and navigation.
+export const HTML_SANDBOX_CSP = "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline' data: blob:; style-src 'unsafe-inline' data:; img-src data: blob:; media-src data: blob:; font-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'self'";
+export const viewableHtml = (a: { name: string; uploadedBy: string }) => a.uploadedBy !== HUMAN && /\.html?$/i.test(a.name);
 const MAX_UNATTACHED = 50;
 const SIGNED_FOR_MS = 6 * 60 * 60 * 1000;
 
@@ -23,6 +27,12 @@ export function safeName(raw: string): string {
   return clean || "file";
 }
 const mimeFor = (name: string) => MIME[name.split(".").pop()?.toLowerCase() ?? ""] ?? "application/octet-stream";
+
+export function canDownloadArtifact(hub: Hub, agent: Agent, artifact: Artifact): boolean {
+  if (artifact.uploadedBy === HUMAN) return hub.canReadHumanAttachment(agent, artifact);
+  const task = hub.store.getTask(artifact.taskId);
+  return task ? hub.canAccessTask(agent, task) : artifact.uploadedBy === agent.id;
+}
 
 export function mountArtifacts(app: Hono, hub: Hub, store: Store, humanToken: string, dataDir: string, maxBytes: number, storage:()=>DiskState=()=>diskState(dataDir,store.dbPath)): { signedUrl(id: string): string } {
   const dir = `${dataDir}/artifacts`;
@@ -146,9 +156,11 @@ export function mountArtifacts(app: Hono, hub: Hub, store: Store, humanToken: st
     const path = `${dir}/${art.id}`;
     let total: number;
     try { total = statSync(path).size; } catch { return c.json({ error: "not found" }, 404); }
+    const html = viewableHtml(art);
     const headers: Record<string, string> = {
-      "content-type": art.uploadedBy === HUMAN ? "application/octet-stream" : art.mime, "accept-ranges": "bytes", "x-content-type-options": "nosniff",
+      "content-type": art.uploadedBy === HUMAN ? "application/octet-stream" : html ? "text/html; charset=utf-8" : art.mime, "accept-ranges": "bytes", "x-content-type-options": "nosniff",
       "content-disposition": `${art.uploadedBy === HUMAN ? "attachment" : "inline"}; filename="${art.name.replace(/"/g, "")}"`, "cache-control": "private, max-age=3600",
+      ...(html ? { "content-security-policy": HTML_SANDBOX_CSP } : {}),
     };
     const range = /^bytes=(\d*)-(\d*)$/.exec(c.req.header("range") ?? "");
     if (range && (range[1] || range[2])) {
@@ -169,10 +181,8 @@ export function mountArtifacts(app: Hono, hub: Hub, store: Store, humanToken: st
     const agent = store.agentByToken(header.startsWith("Bearer ") ? header.slice(7) : "");
     if (!agent) return c.json({ error: "unauthorized" }, 401);
     const art = store.getArtifact(c.req.param("id"));
-    const task = art ? store.getTask(art.taskId) : null;
     if (c.req.header("x-fleet-mode") === "quarantine") agent.quarantined = true;
-    const ok = art && (art.uploadedBy === HUMAN ? hub.canReadHumanAttachment(agent, art) : task ? hub.canAccessTask(agent, task) : art.uploadedBy === agent.id);
-    if (!art || !ok) return c.json({ error: "not found" }, 404);
+    if (!art || !canDownloadArtifact(hub, agent, art)) return c.json({ error: "not found" }, 404);
     return serve(c, art);
   });
 
@@ -183,6 +193,10 @@ export function mountArtifacts(app: Hono, hub: Hub, store: Store, humanToken: st
     if (!isHuman && !validSig(id, c.req.query("exp"), c.req.query("sig"))) return c.json({ error: "forbidden" }, 403);
     const art = store.getArtifact(id);
     if (!art) return c.json({ error: "not found" }, 404);
+    const task = store.getTask(art.taskId);
+    const message = art.messageId == null ? null : store.messageById(art.messageId);
+    if (task && store.archivedProject(task.project) || message && store.archivedThread(message.thread) || store.archivedAgent(art.uploadedBy ?? ""))
+      return c.json({ error: "not found" }, 404);
     return serve(c, art);
   });
 

@@ -1,8 +1,11 @@
+import type {AutoIntegration,CodeDeclaration} from "./auto-integration";
 import { KNOWLEDGE_NUDGE } from "../shared/knowledge";
+import { redactLog, tailLines, analyzeLog, LOG_MAX_BYTES } from "../shared/log-tools";
 import { createSchedule, updateSchedule, deleteSchedule, tickSchedules, schedulesView, type ScheduleInput, type SchedulePatch } from "./schedules";
 import { mkdirSync, readFileSync, writeFileSync, rmSync } from "node:fs";
 import type { KnowledgeContext, KnowledgeInput } from "./knowledge";
 import type { Agent, Artifact, Workspace, ArtifactKind, Evidence, Message, Request, RequestKind, Store, Task, TaskEvent, TaskStatus } from "./store";
+import { loadOrCreateVapidKeys, derivePushNotification, groupPushNotifications, sendWebPush, type PushNotificationPayload } from "./push";
 
 export type WorkItem =
   | { type: "task"; task: Task; trust: Trust; by: Sender }
@@ -38,6 +41,8 @@ export const mentions = (text: string, name: string) => new RegExp(`(^|[^a-z0-9-
 export interface Sender { name: string; owner: string }
 
 export class Hub {
+  health?: import("./health").Health;
+  integrations?:AutoIntegration;
   private listeners = new Set<() => void>();
   /** Where uploaded files live. Set by createApp. */
   dataDir = "";
@@ -57,7 +62,80 @@ export class Hub {
   /** How long an offered task waits for an answer before it goes back to the pool. */
   offerMs = 15 * 60_000;
 
+  private humanEffects?:Array<()=>void>;
+  /** Stage transient signals until the caller commits its human-action transaction. */
+  stageHumanEffects<T>(run:()=>T):{value:T;commit:()=>void}{
+    const previous=this.humanEffects,effects:Array<()=>void>=[];let delivered=false;this.humanEffects=effects;
+    try{const value=run();return {value,commit:()=>{if(delivered)return;delivered=true;if(previous)previous.push(...effects);else for(const effect of effects){try{effect();}catch{console.error('human action signal delivery failed');}}}};}finally{this.humanEffects=previous;}
+  }
+  private humanEffect(effect:()=>void){if(this.humanEffects)this.humanEffects.push(effect);else effect();}
   constructor(public store: Store) {}
+  lastHeartbeatAt = 0;
+
+  recordHeartbeat(): void {
+    this.lastHeartbeatAt = Date.now();
+  }
+
+  private pushBurst: PushNotificationPayload[] = [];
+  private pushBurstTimer?: ReturnType<typeof setTimeout>;
+
+  dispatchPush(
+    event:
+      | { kind: "request"; request: { id: string; fromAgent: string; kind: string; text: string; workspaceId?: string } }
+      | { kind: "dm"; message: { id: number; thread: string; from: string; text: string; workspaceId?: string; title?: string } }
+      | { kind: "task"; task: { id: string; key: string; title: string; status: string; workspaceId?: string }; previousStatus?: string }
+      | { kind: "schedule"; schedule: { id: string; name: string; status: string; error?: string; workspaceId?: string } }
+  ): void {
+    if(this.humanEffects){this.humanEffects.push(()=>this.dispatchPush(event));return;}
+    try {
+      const settings = this.store.getPushSettings() ?? undefined;
+      const agentNames = Object.fromEntries(this.store.listAgents().map(a => [a.id, a.name]));
+      const time = Date.now();
+      const record = derivePushNotification(event, { settings, agentNames, now: time });
+      if (!record) return;
+      const description = event.kind === "request" ? event.request.text : event.kind === "dm" ? (event.message.title ? "" : event.message.text)
+        : event.kind === "task" ? event.task.title : "";
+      const excerpt = description.replace(/\s+/g, " ").trim().slice(0, 100);
+      this.store.recordNotification({ ...record.data, title: record.title + (excerpt ? " · " + excerpt : "") });
+      this.notify();
+      if (this.lastHeartbeatAt && time - this.lastHeartbeatAt < 60_000) return;
+      if (!this.store.listPushSubscriptions().length) return;
+      this.pushBurst.push(record);
+      if (!this.pushBurstTimer) this.pushBurstTimer = setTimeout(() => this.flushPushBurst(), 800).unref();
+    } catch {
+      // A notification may fail without blocking the originating action.
+    }
+  }
+
+  private flushPushBurst() {
+    this.pushBurstTimer = undefined;
+    const settings = this.store.getPushSettings();
+    const burst = settings?.notifyTaskDone === false
+      ? this.pushBurst.filter(item => item.data.kind !== "task" || !item.title.endsWith(" is done"))
+      : this.pushBurst;
+    const payload = groupPushNotifications(burst, this.store.unopenedCount());
+    this.pushBurst = [];
+    if (!payload) return;
+    try {
+      const vapidKeys = loadOrCreateVapidKeys(this.dataDir);
+      const subscriptions = this.store.listPushSubscriptions();
+      for (const sub of subscriptions) {
+        sendWebPush(sub, payload, vapidKeys)
+          .then((res) => {
+            if (res.gone) {
+              this.store.removePushSubscription(sub.endpoint);
+            } else {
+              this.store.updatePushSubscriptionStatus(sub.endpoint, res.ok);
+            }
+          })
+          .catch(() => {
+            this.store.updatePushSubscriptionStatus(sub.endpoint, false);
+          });
+      }
+    } catch {
+      // Non-blocking
+    }
+  }
   private scheduleTimer?:ReturnType<typeof setInterval>;
   createSchedule(input:ScheduleInput,now=Date.now()){return createSchedule(this,input,now);}
   updateSchedule(id:string,patch:SchedulePatch,now=Date.now()){return updateSchedule(this,id,patch,now);}
@@ -76,6 +154,26 @@ export class Hub {
   getKnowledge(agent: Agent, id: string) { return this.store.knowledgeGet(this.knowledgeContext(agent), id); }
   proposeKnowledge(agent: Agent, input: KnowledgeInput) { const r = this.store.knowledgeCreate(this.knowledgeContext(agent), input); this.notify(); return r; }
   verifyKnowledge(agent: Agent, id: string, ok: boolean, note: string) { const r = this.store.knowledgeVerify(this.knowledgeContext(agent), id, ok, note); this.notify(); return r; }
+  disputeKnowledge(agent:Agent,id:string,reason:string) {
+    const result=this.store.knowledgeDispute(this.knowledgeContext(agent),id,reason);
+    const e=result.entry,author=this.store.agentById(e.author);
+    if(result.created && author && author.id!==agent.id && Date.now()-author.lastSeen<45000 && (!author.expiresAt || author.expiresAt>Date.now()) && this.canUseKnowledge(author)) {
+      try { this.getKnowledge(author,id);
+        this.store.knowledgeQueueAuthor(e.dispute!.id,author.id,`Your note "${e.title}" (${id}) was disputed. Reported reason (verify this claim): ${e.dispute!.reason}\nRead it with get_knowledge. If it still holds, use verify_knowledge(id, ok=true, note=evidence); otherwise propose_knowledge with corrects_id=${id} and a corrected note for human review. Only the human clears the dispute.`);
+      } catch { /* Inaccessible authors leave the human-only flow. */ }
+    }
+    this.notify();return this.getKnowledge(agent,id);
+  }
+  private withAuthorRequests(agent:Agent,result:WaitResult):WaitResult {
+    if(result.items.some(i=>i.trust==='owner') && this.canUseKnowledge(agent)){
+      this.store.knowledgeDeliverAuthor(this.knowledgeContext(agent),text=>{
+        const thread='dm:'+ [agent.id,HUMAN].sort().join(':');
+        this.store.addMessage({thread,from:HUMAN,text});
+      });
+      return this.scan(agent);
+    }
+    return result;
+  }
   knowledgeIndex(agent: Agent) { return this.store.knowledgeIndex(this.knowledgeContext(agent)); }
   humanKnowledge(workspaceId: string, action: string, id?: string, body: any = {}) {
     const ctx = this.humanKnowledgeContext(workspaceId);
@@ -114,10 +212,9 @@ export class Hub {
     if (!listeners?.size) return { stopped: false, reason: "offline", message };
     if (!activity.turn) return { stopped: false, reason: "unsupported", message };
     if (activity.stopRequested) return { stopped: true, duplicate: true, turn: activity.turn, message };
-    activity.stopRequested = true;
     const event = { type: "stop" as const, turn: activity.turn! };
     this.store.addTouch({ agentId: agent.id, action: `human stopped ${agent.name}`, target: "current turn", source: "human" });
-    for (const fn of [...listeners]) fn(event);
+    this.humanEffect(()=>{activity.stopRequested=true;for (const fn of [...listeners]) fn(event);});
     this.notify();
     return { stopped: true, turn: activity.turn, message };
   }
@@ -161,7 +258,7 @@ export class Hub {
   }
 
   notify() {
-    for (const fn of [...this.listeners]) fn();
+    this.humanEffect(()=>{for (const fn of [...this.listeners]) fn();});
   }
 
   private touch(agent: Agent, action: string, target: string) {
@@ -202,8 +299,9 @@ export class Hub {
   /** Internal agents see every project; external agents only the ones they were granted. */
   /** Team agents work inside their own workspace: a project belongs to one workspace (or to none yet, and is created in the creator's). Outside agents see only what they were granted. */
   canAccessProject(agent: Agent, project: string): boolean {
-    if (this.isExternal(agent)) return this.store.projectsOf(agent.id).includes(project);
     const ws = this.store.projectWorkspace(project);
+    if (this.store.workspaceIsDeleted(ws) || this.store.workspaceIsDeleted(agent.workspaceId)) return false;
+    if (this.isExternal(agent)) return this.store.projectsOf(agent.id).includes(project);
     return ws === null || ws === agent.workspaceId;
   }
 
@@ -217,7 +315,7 @@ export class Hub {
 
   createWorkspace(name: string): Workspace {
     const n = this.cleanWorkspaceName(name);
-    if (this.store.workspaceByName(n)) throw new Error(`a workspace named ${n} already exists`);
+    if (this.store.workspaceByName(n) || this.store.deletedWorkspaces().some(w => w.name.toLowerCase() === n.toLowerCase())) throw new Error(`a workspace named ${n} already exists`);
     const w = this.store.addWorkspace(n);
     this.notify();
     return w;
@@ -228,7 +326,7 @@ export class Hub {
     if (!w) throw new Error("no workspace with that id");
     const n = this.cleanWorkspaceName(name);
     const clash = this.store.workspaceByName(n);
-    if (clash && clash.id !== id) throw new Error(`a workspace named ${n} already exists`);
+    if ((clash && clash.id !== id) || this.store.deletedWorkspaces().some(w => w.name.toLowerCase() === n.toLowerCase())) throw new Error(`a workspace named ${n} already exists`);
     this.store.renameWorkspace(id, n);
     this.notify();
     return this.store.getWorkspace(id)!;
@@ -288,8 +386,17 @@ export class Hub {
       return roomOf(agent.workspaceId);        // "the room" means the room of your own workspace
     }
     if (!thread.startsWith("dm:")) throw new Error(`unknown thread: ${thread}`);
-    const other = thread.slice(3);
-    const target = other === HUMAN ? null : this.resolveAgent(other);
+    const parts = thread.slice(3).split(":");
+    let target: Agent | null;
+    if (parts.length === 1) {
+      target = parts[0] === HUMAN ? null : this.resolveAgent(parts[0]);
+    } else {
+      const [left, right] = parts;
+      if (parts.length !== 2 || (left !== agent.id && right !== agent.id)) throw new Error("no such thread");
+      const other = left === agent.id ? right : left;
+      target = other === HUMAN ? null : this.store.listAgents().find(a => a.id === other) ?? null;
+      if (other !== HUMAN && !target) throw new Error("no such thread");
+    }
     if (target && !this.isExternal(agent) && !this.isExternal(target) && target.workspaceId !== agent.workspaceId)
       throw new Error(`${target.name} works in another workspace and cannot be messaged from yours`);
     return "dm:" + [agent.id, target ? target.id : HUMAN].sort().join(":");
@@ -376,10 +483,35 @@ export class Hub {
     if (status === "backlog") throw new Error("only the human can put tasks in backlog");
     if (status === "done") throw new Error("use complete_task to finish a task (it needs evidence)");
     if (status === "open" || status === "claimed") throw new Error("use release_task to give a task back");
+    const prevStatus = task.status;
     this.store.setStatus(task.id, status, note);
     this.event(task.id, agent.id, "status", status + (note ? `: ${note}` : ""));
     this.touch(agent, "post_status", `${task.key}:${status}`);
     this.notify();
+    if (status === "blocked") {
+      this.dispatchPush({
+        kind: "task",
+        task: { id: task.id, key: task.key, title: task.title, status: "blocked", workspaceId: this.store.projectWorkspace(task.project) ?? "default" },
+        previousStatus: prevStatus
+      });
+    }
+  }
+
+  /** Replace the agent's todo checklist for a task it holds without writing a task event. */
+  setChecklist(agent: Agent, taskId: string, items: { text: string; status: "pending" | "doing" | "done" }[]) {
+    const task = this.owned(agent, taskId);
+    if (task.status === "done") throw new Error("task already done");
+    if (!Array.isArray(items) || items.length > 30) throw new Error("checklist may have at most 30 items");
+    const normalized = items.map((item) => {
+      const text = typeof item?.text === "string" ? item.text.trim() : "";
+      if (!text || text.length > 200) throw new Error("each checklist item needs 1..200 characters");
+      if (!["pending", "doing", "done"].includes(item?.status)) throw new Error("checklist item status must be pending, doing, or done");
+      return { text, status: item.status };
+    });
+    const saved = this.store.setTaskChecklist(task.id, agent.id, normalized);
+    this.touch(agent, "set_checklist", `${task.key}:${normalized.length}`);
+    this.notify();
+    return saved;
   }
 
   attachEvidence(agent: Agent, taskId: string, e: { kind: string; ref: string; note?: string }): void {
@@ -553,7 +685,7 @@ export class Hub {
 
   canUseKnowledge(agent:Agent):boolean { return this.store.knowledgeCanUse(this.knowledgeContext(agent)); }
 
-  complete(agent: Agent, taskId: string): Task & {knowledgeNudge?:string} {
+  complete(agent: Agent, taskId: string, code:CodeDeclaration={}): Task & {knowledgeNudge?:string;codeWarning?:string} {
     const task = this.owned(agent, taskId);
     if (this.store.evidenceFor(task.id).length === 0) throw new Error("evidence required");
     const open = this.store.childrenOf(task.id).filter((c) => c.status !== "done");
@@ -563,11 +695,19 @@ export class Hub {
       throw new Error("outcome report required: the human asked for one on this task. Call attach_report (and add screenshots or a video if the result is visual) before complete_task. See /skills/outcome-report.md on the hub.");
     if (task.previewRequired && !this.store.artifactsFor(task.id).some((a) => a.kind === "screenshot" || a.kind === "video"))
       throw new Error("preview required: the human wants to see this result. Attach at least one screenshot or a short video to the task (bun helper.ts upload <TASK> <file> --kind screenshot|video), then call complete_task again. Do not host a server for it. See /skills/screenshots.md on the hub.");
+    const prevStatus = task.status;
+    const codeWarning=this.integrations?.beforeComplete(agent,task,code);
     this.store.setStatus(task.id, "done");
     this.event(task.id, agent.id, "completed", "completed");
     this.touch(agent, "complete_task", task.key);
+    this.integrations?.completed(this.store.getTask(task.id)!);
     this.notify();
-    return { ...this.store.getTask(task.id)!, ...(this.canUseKnowledge(agent)?{knowledgeNudge:KNOWLEDGE_NUDGE}:{}) };
+    this.dispatchPush({
+      kind: "task",
+      task: { id: task.id, key: task.key, title: task.title, status: "done", workspaceId: this.store.projectWorkspace(task.project) ?? "default" },
+      previousStatus: prevStatus
+    });
+    return { ...this.store.getTask(task.id)!, ...(codeWarning?{codeWarning}:{}), ...(this.canUseKnowledge(agent)?{knowledgeNudge:KNOWLEDGE_NUDGE}:{}) };
   }
 
   knowledgeSuggestion(taskRef:string):{agentId?:string;agent?:string;reason?:string}{
@@ -592,7 +732,7 @@ export class Hub {
   }
 
   /** Posts a message, optionally with files the agent already uploaded. Naming a task it holds also files them under that task. */
-  say(agent: Agent, thread: string, text: string, attachments: string[] = [], taskRef?: string): Message {
+  say(agent: Agent, thread: string, text: string, attachments: string[] = [], taskRef?: string, notificationTitle?: string): Message {
     const key = this.resolveThread(agent, thread);
     if (attachments.length > 10) throw new Error("at most 10 attachments on a message");
     if (!text.trim() && !attachments.length) throw new Error("empty message: write something or attach a file");
@@ -612,6 +752,12 @@ export class Hub {
     }
     this.touch(agent, "say", key);
     this.notify();
+    if (key.startsWith("dm:") && key.split(":").includes(HUMAN)) {
+      this.dispatchPush({
+        kind: "dm",
+        message: { id: m.id, thread: key, from: agent.name || agent.id, text: m.text, workspaceId: agent.workspaceId, title: notificationTitle }
+      });
+    }
     return m;
   }
 
@@ -622,14 +768,70 @@ export class Hub {
     return art;
   }
 
+  private resolveReadThread(agent: Agent, thread: string): string {
+    if (thread === roomOf(agent.workspaceId)) return this.resolveThread(agent, "room");
+    const parts = thread.split(":");
+    if (parts.length !== 3) return this.resolveThread(agent, thread);
+    const [, left, right] = parts;
+    if (parts[0] !== "dm" || (left !== agent.id && right !== agent.id)) throw new Error("no such thread");
+    return this.resolveThread(agent, "dm:" + (left === agent.id ? right : left));
+  }
+
+  private readableThreads(agent: Agent) {
+    const threads = [this.resolveThread(agent, "dm:human")];
+    if (!this.isExternal(agent)) threads.push(roomOf(agent.workspaceId));
+    for (const other of this.store.listAgents()) {
+      if (other.id === agent.id) continue;
+      if (!this.isExternal(agent) && !this.isExternal(other) && other.workspaceId !== agent.workspaceId) continue;
+      threads.push(this.resolveThread(agent, "dm:" + other.id));
+    }
+    return threads;
+  }
+
+  listThreads(agent: Agent) {
+    const cursor = this.store.getCursors(agent.id).msg;
+    return this.readableThreads(agent).map(thread => ({ thread, ...this.store.threadHead(thread, cursor, agent.id) }))
+      .filter(row => row.lastActivity !== null || !row.thread.startsWith("dm:") || row.thread.split(":").includes(HUMAN))
+      .sort((a, b) => (b.lastActivity ?? 0) - (a.lastActivity ?? 0));
+  }
+
+  private externalMessage(sender: string) {
+    if (sender === HUMAN) return false;
+    const source = this.store.agentById(sender);
+    return !!source && this.isExternal(source);
+  }
+
+  searchMessages(agent: Agent, query: string, thread: string | undefined, from: string | undefined, since: number, limit: number) {
+    const threads = thread ? [this.resolveReadThread(agent, thread)] : this.readableThreads(agent);
+    const sender = from && from !== HUMAN ? this.store.listAgents().find(a => a.id === from || a.name === from)?.id : from ?? null;
+    if (sender === undefined) return [];
+    return this.store.searchMessages(threads, query, sender, since, limit).map(({ sender, ...row }) => ({ ...row, tainted: !!row.tainted || this.externalMessage(sender) }));
+  }
+
+  getMessage(agent: Agent, id: number): Message {
+    const row = this.store.messageById(id);
+    try {
+      if (!row || this.resolveReadThread(agent, row.thread) !== row.thread) throw new Error();
+    } catch {
+      throw new Error("no such message");
+    }
+    const attachments = this.store.artifactsOfMessage(id).filter(a => a.uploadedBy !== HUMAN || this.canReadHumanAttachment(agent, a))
+      .map(({ id, name, size, mime, kind }) => ({ id, name, size, mime, kind }));
+    return { ...row, tainted: row.tainted || this.externalMessage(row.from), attachments };
+  }
+
   readThread(agent: Agent, thread: string, afterId: number): Message[] {
-    return this.store.messagesSince(this.resolveThread(agent, thread), afterId);
+    return this.store.messagesSince(this.resolveReadThread(agent, thread), afterId);
   }
 
   askHuman(agent: Agent, r: { kind: RequestKind; text: string; link?: string; taskId?: string }): Request {
     const req = this.store.addRequest({ fromAgent: agent.id, owner: agent.owner, ...r, tainted: !!agent.quarantined });
     this.touch(agent, "ask_human", req.id);
     this.notify();
+    this.dispatchPush({
+      kind: "request",
+      request: { id: req.id, fromAgent: agent.id, kind: req.kind, text: req.text, workspaceId: agent.workspaceId }
+    });
     return req;
   }
 
@@ -718,18 +920,31 @@ export class Hub {
     const req = this.store.addRequest({ fromAgent: agent.id, owner: agent.owner, kind: "dispute", text, taskId: task?.id, withAgent: other?.id, tainted: !!agent.quarantined });
     if (task) {
       this.event(task.id, agent.id, "escalated", d.question);
-      if (task.claimedBy === agent.id && task.status !== "done") this.store.setStatus(task.id, "blocked", `waiting on the human: ${d.question}`);
+      if (task.claimedBy === agent.id && task.status !== "done") {
+        const prevStatus = task.status;
+        this.store.setStatus(task.id, "blocked", `waiting on the human: ${d.question}`);
+        this.dispatchPush({
+          kind: "task",
+          task: { id: task.id, key: task.key, title: task.title, status: "blocked", workspaceId: this.store.projectWorkspace(task.project) ?? "default" },
+          previousStatus: prevStatus
+        });
+      }
     }
     this.touch(agent, "escalate", req.id);
     this.notify();
+    this.dispatchPush({
+      kind: "request",
+      request: { id: req.id, fromAgent: agent.id, kind: "dispute", text: req.text, workspaceId: agent.workspaceId }
+    });
     return req;
   }
 
-  taskDetail(taskId: string, agent?: Agent): { task: Task; events: TaskEvent[]; evidence: Evidence[]; children: Task[]; artifacts: Artifact[] } {
+  taskDetail(taskId: string, agent?: Agent): { task: Task; events: TaskEvent[]; evidence: Evidence[]; children: Task[]; artifacts: Artifact[]; checklists: ReturnType<Store["taskChecklists"]> } {
     const task = this.task(taskId, agent);
     return {
       task, events: this.store.taskEvents(task.id), evidence: this.store.evidenceFor(task.id),
       children: this.store.childrenOf(task.id).filter((t) => !agent || this.canAccessTask(agent, t)).map((t) => this.taskForAgent(t, agent)), artifacts: this.store.artifactsFor(task.id),
+      checklists: this.store.taskChecklists(task.id),
     };
   }
 
@@ -910,6 +1125,119 @@ export class Hub {
     this.notify();
   }
 
+  // ---- AGEN-95: agent logs and forced restart, human-only, both carried out by the agent's own device ----
+  static readonly RESTART_COOLDOWN_MS = 120_000;
+  static readonly RESTART_MAX_PER_HOUR = 6;
+  static readonly DEVICE_WAIT_MS = 120_000;
+  /** A log tail waits here (in memory only, never in the database) until the human's request collects it. */
+  private logResults = new Map<string, { agentId: string | null; at: number; logs: { text: string; running: boolean; lastActivity: number | null; truncated: boolean } }>();
+
+  putLogResult(requestId: string, agentId: string | null, raw: any): boolean {
+    if (!raw || typeof raw !== "object" || typeof raw.text !== "string") return false;
+    for (const [id, v] of this.logResults) if (Date.now() - v.at > 120_000) this.logResults.delete(id);
+    const t = tailLines(redactLog(raw.text.slice(-4 * LOG_MAX_BYTES)));     // the device already redacted; this is the second line of defence
+    this.logResults.set(requestId, { agentId, at: Date.now(), logs: { text: t.text, running: raw.running === true, lastActivity: Number.isFinite(raw.lastActivity) ? Number(raw.lastActivity) : null, truncated: t.truncated || raw.truncated === true } });
+    return true;
+  }
+  takeLogResult(requestId: string) {
+    const v = this.logResults.get(requestId); this.logResults.delete(requestId);
+    return v ? { ...v.logs, ...analyzeLog(v.logs.text, v.logs.running) } : null;
+  }
+
+  /** The device that runs this agent, if the human may ask it something: a team agent on an enrolled, online, up-to-date device. */
+  private deviceFor(a: Agent): { device: any } | { error: string; status: number } {
+    if (this.isExternal(a) || !a.deviceId) return { error: "This agent is not linked to a device, so Fleet cannot reach its machine.", status: 400 };
+    const device = this.store.getDevice(a.deviceId);
+    if (!device) return { error: "This agent's device was removed.", status: 409 };
+    if (Date.now() - device.lastSeen >= 45_000) return { error: `${device.name} is offline, so Fleet cannot reach this agent's machine. Start the device (fleet device start) and try again.`, status: 409 };
+    if (!device.info.canManage) return { error: `${device.name} runs an older device daemon. Update it (fleet device restart) to read logs and restart agents from here.`, status: 409 };
+    return { device };
+  }
+
+  /** Human asks for the tail of the agent's runner log. Resolves with the log, or an error to show plainly. */
+  async requestLogs(a: Agent): Promise<{ ok: true; logs: any } | { ok: false; error: string; status: number }> {
+    const d = this.deviceFor(a);
+    if ("error" in d) return { ok: false, ...d };
+    const req = this.store.addDeviceRequest({ deviceId: d.device.id, agentId: a.id, kind: "logs", payload: { agentName: a.name } });
+    this.notify();
+    const end = Date.now() + 15_000;
+    while (Date.now() < end) {
+      const r = this.store.getDeviceRequest(req.id);
+      if (r?.status === "done") { const logs = this.takeLogResult(req.id); return logs ? { ok: true, logs } : { ok: false, error: "The device sent no log.", status: 502 }; }
+      if (r?.status === "failed") return { ok: false, error: r.message || "The device could not read the log.", status: 502 };
+      await Bun.sleep(100);
+    }
+    this.store.setDeviceRequest(req.id, "failed", "device did not answer in time");
+    return { ok: false, error: `${d.device.name} did not answer in 15 seconds. Is the device daemon running?`, status: 504 };
+  }
+
+  /** Human forces a restart: the device stops the runner, its helper and any child (process group, SIGTERM then SIGKILL), then starts it again. */
+  requestRestart(a: Agent): { ok: true } | { ok: false; error: string; status: number } {
+    const d = this.deviceFor(a);
+    if ("error" in d) return { ok: false, ...d };
+    const attempts = this.store.agentRequests(a.id, "restart");
+    for (const r of attempts) if (["pending", "delivered"].includes(r.status) && Date.now() - r.createdAt > Hub.DEVICE_WAIT_MS) { this.store.setDeviceRequest(r.id, "failed", "device did not acknowledge the restart in time"); r.status = "failed"; }
+    if (attempts.some(r => ["pending", "delivered", "awaiting-confirmation"].includes(r.status))) return { ok: false, error: "A restart is already in progress for this agent.", status: 409 };
+    const last = attempts.at(-1);
+    if (last && Date.now() - last.createdAt < Hub.RESTART_COOLDOWN_MS) return { ok: false, error: `Restarted ${Math.round((Date.now() - last.createdAt) / 1000)} s ago. Wait ${Math.ceil((Hub.RESTART_COOLDOWN_MS - (Date.now() - last.createdAt)) / 1000)} s before restarting again.`, status: 429 };
+    if (attempts.filter(r => r.createdAt > Date.now() - 3_600_000).length >= Hub.RESTART_MAX_PER_HOUR) return { ok: false, error: `Restart limit reached (${Hub.RESTART_MAX_PER_HOUR} per hour). Look at the logs for the cause instead of restarting again.`, status: 429 };
+    this.store.addDeviceRequest({ deviceId: d.device.id, agentId: a.id, kind: "restart", payload: { agentName: a.name } });
+    this.notify();
+    return { ok: true };
+  }
+
+  restartState(a: Agent): { state: "restarting" | "awaiting-confirmation" | "restarted" | "failed"; message: string; at: number } | null {
+    const r = this.store.agentRequests(a.id, "restart").at(-1);
+    if (!r) return null;
+    if (r.status === "failed") return { state: "failed", message: r.message || "the device refused the request", at: r.updatedAt };
+    if (r.status === "awaiting-confirmation") return { state: "awaiting-confirmation", message: r.message || "confirm on the device", at: r.updatedAt };
+    if (r.status === "done") return { state: "restarted", message: r.message || "", at: r.updatedAt };
+    if (Date.now() - r.createdAt > Hub.DEVICE_WAIT_MS) return { state: "failed", message: "the device did not respond in time", at: r.createdAt };
+    return { state: "restarting", message: "", at: r.createdAt };
+  }
+
+  /** Human-only wake. Requests survive hub restarts; nothing advances the message cursor. */
+  autoStartFor(m: Message) {
+    if (m.from !== HUMAN) return;
+    for (const a of this.recipientsOf(m)) {
+      if (!a.autoStart || this.isExternal(a) || Date.now() - a.lastSeen < 45_000) continue;
+      const device = a.deviceId ? this.store.getDevice(a.deviceId) : null;
+      const fail = (why: string) => this.store.setAutoStartError(a.id, why);
+      if (!device || Date.now() - device.lastSeen >= 45_000) { fail("device is offline"); continue; }
+      if (!device.info.canStartExisting) { fail("update the device daemon to support starting existing agents"); continue; }
+      const attempts = this.store.agentStartRequests(a.id);
+      for (const r of attempts) if (["pending", "delivered"].includes(r.status) && Date.now() - r.createdAt > 120_000) { this.store.setDeviceRequest(r.id, "failed", "device did not acknowledge the start in time"); r.status = "failed"; }
+      if (attempts.some(r => ["pending", "delivered", "awaiting-confirmation"].includes(r.status) || (r.status === "done" && Date.now() - r.updatedAt < 60_000))) continue;
+      if (attempts.filter(r => r.createdAt > Date.now() - 3_600_000).length >= 2) { fail("restart limit reached (2 starts per hour); try again later"); continue; }
+      const backlog = this.startNeedsCatchupConfirmation(a);
+      this.store.setAutoStartError(a.id, null);
+      this.store.addDeviceRequest({ deviceId: device.id, agentId: a.id, kind: "start", needsConfirmation: backlog,
+        payload: { agentName: a.name, backlogConfirmation: backlog, reuse: true } });
+    }
+  }
+
+  /** How many room and human-DM messages lie beyond the agent's read cursor. */
+  messagesBehind(a: Agent): number {
+    const cursor = this.store.getCursors(a.id).msg;
+    const dm = "dm:" + [a.id, HUMAN].sort().join(":");
+    return (this.store.db.query("SELECT count(*) AS n FROM messages WHERE id > ? AND (thread = ? OR thread = ?)").get(cursor, roomOf(a.workspaceId), dm) as any).n;
+  }
+
+  startNeedsCatchupConfirmation(a: Agent): boolean {
+    return this.messagesBehind(a) > 200;
+  }
+
+  autoStartState(a: Agent): string | null {
+    if (Date.now() - a.lastSeen < 45_000) return null;
+    if (a.autoStartError) return "Could not start: " + a.autoStartError;
+    const r = this.store.agentStartRequests(a.id).at(-1);
+    if (!r) return null;
+    if (r.status === "failed") return "Could not start: " + (r.message || "device refused the request");
+    if (r.status === "awaiting-confirmation") return "Waiting for confirmation: " + (r.message || "confirm on the device");
+    if (r.status === "done") return Date.now() - r.updatedAt > 60_000 ? "Could not start: no recent runner heartbeat after start" : "Runner started; waiting for heartbeat";
+    return "Starting…";
+  }
+
   private humanMessage(message: { thread: string; from: string; text: string; replyToAgent?: string }, ids: string[]): Message {
     return this.store.db.transaction(() => {
       if (!Array.isArray(ids) || ids.some((id) => typeof id !== "string")) throw new Error("attachments must be an array of upload ids");
@@ -924,6 +1252,7 @@ export class Hub {
       });
       const m = this.store.addMessage(message);
       for (const a of files) this.store.attachArtifact(a.id, m.id);
+      this.autoStartFor(m);
       return m;
     })();
   }
@@ -956,14 +1285,14 @@ export class Hub {
     this.notify();
     return m;
   }
-  humanCreateTask(t: { title: string; project: string; assignee?: string; description?: string; acceptance?: string; needsPreview?: boolean; workspaceId?: string; backlog?: boolean }): Task {
+  humanCreateTask(t: { title: string; project: string; assignee?: string; description?: string; acceptance?: string; needsPreview?: boolean; workspaceId?: string; backlog?: boolean; note?:string }): Task {
     // Backlog and an assignee contradict each other: assignment is what opens a backlog task to one agent.
     if (t.backlog && t.assignee) throw new Error("a backlog task cannot be assigned; create it in Backlog, then assign it from its page to open it for one agent");
     // An existing project decides its workspace; a new one is created in the workspace the human is looking at.
     const existing = this.store.projectWorkspace(t.project);
     if (existing && t.workspaceId && existing !== t.workspaceId)
       throw new Error(`project ${t.project} belongs to workspace ${this.store.getWorkspace(existing)?.name ?? existing}; pick that workspace, or a different project name`);
-    const wsId = existing ?? t.workspaceId ?? "default";
+    const wsId = existing ?? t.workspaceId ?? this.store.defaultWorkspace().id;
     if (!this.store.getWorkspace(wsId)) throw new Error("no workspace with that id");
     const assigned = t.assignee ? this.resolveAgent(t.assignee) : null;
     if (assigned && !this.isExternal(assigned) && assigned.workspaceId !== wsId)
@@ -971,9 +1300,10 @@ export class Hub {
     this.store.ensureProject(t.project, wsId);
     const assignee = assigned?.id;
     const task = this.store.addTask({ title: t.title, project: t.project, createdBy: HUMAN, aiGenerated: false, assignee, description: t.description?.trim() || undefined, acceptance: t.acceptance?.trim() || undefined, previewRequired: !!t.needsPreview, status: t.backlog ? "backlog" : "open" });
+    if(t.note){this.store.setStatus(task.id,task.status,t.note);this.event(task.id,HUMAN,"voice",t.note);}
     this.event(task.id, HUMAN, "created", t.backlog ? "created in backlog by the human; no agent can see it yet" : "created by the human");
     this.notify();
-    return task;
+    return this.store.getTask(task.id)!;
   }
 
   // Reads what is new for this agent without consuming it. Items stay pending until the agent
@@ -1001,7 +1331,7 @@ export class Hub {
     for (const m of this.store.messagesAnySince(cur.msg)) {
       msgCursor = Math.max(msgCursor, m.id);
       if (m.from === agent.id || this.store.wasInterrupted(agent.id, "message", String(m.id), m.id)) continue;
-      if (this.recipientsOf(m).some((r) => r.id === agent.id)) items.push({ type: "message", message: { ...m, attachments: this.store.artifactsOfMessage(m.id).filter((a) => a.uploadedBy !== HUMAN || this.canReadHumanAttachment(agent, a)).map(({ id, name, size, mime, kind }) => ({ id, name, size, mime, kind })) }, trust: trustOf(m.from, m.tainted), by: by(m.from) });
+      if (!this.store.archivedThread(m.thread) && this.recipientsOf(m).some((r) => r.id === agent.id)) items.push({ type: "message", message: { ...m, attachments: this.store.artifactsOfMessage(m.id).filter((a) => a.uploadedBy !== HUMAN || this.canReadHumanAttachment(agent, a)).map(({ id, name, size, mime, kind }) => ({ id, name, size, mime, kind })) }, trust: trustOf(m.from, m.tainted), by: by(m.from) });
     }
 
     const answers = this.store.undeliveredAnswers(agent.id).filter((r) => !r.taskId || this.canReadTaskRef(agent, r.taskId));
@@ -1025,10 +1355,11 @@ export class Hub {
   }
 
   /** Non-blocking read of pending work. Applies `ack` first; unacknowledged items come back again. */
-  pull(agent: Agent, ack?: Ack): WaitResult {
+  pull(agent: Agent, ack?: Ack, includeAuthorRequests=true): WaitResult {
     this.store.touchAgent(agent.id);
     if (ack) this.applyAck(agent, ack);
-    const result = this.scan(agent);
+    const scanned=this.scan(agent);
+    const result=includeAuthorRequests?this.withAuthorRequests(agent,scanned):scanned;
     this.markDelivered(agent, result);
     return result;
   }
@@ -1038,7 +1369,7 @@ export class Hub {
   waitForWork(agent: Agent, timeoutMs: number, ack?: Ack, signal?: AbortSignal): Promise<WaitResult> {
     this.store.touchAgent(agent.id);
     if (ack) this.applyAck(agent, ack);
-    const now = this.scan(agent);
+    const now = signal?.aborted ? this.scan(agent) : this.withAuthorRequests(agent,this.scan(agent));
     if (now.items.length > 0 || signal?.aborted) { this.markDelivered(agent, now); return Promise.resolve(now); }
 
     return new Promise((resolve) => {
@@ -1057,7 +1388,7 @@ export class Hub {
       const timer = setTimeout(() => finish(empty()), timeoutMs);
       signal?.addEventListener("abort", onAbort);
       off = this.onChange(() => {
-        const result = this.scan(agent);
+        const result = this.withAuthorRequests(agent,this.scan(agent));
         if (result.items.length > 0) { this.markDelivered(agent, result); finish(result); }
       });
     });

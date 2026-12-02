@@ -1,4 +1,5 @@
 import { test, expect, afterEach } from "bun:test";
+import { running } from "./fixtures/process-running";
 import { mkdtempSync, rmSync, existsSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -83,9 +84,9 @@ test("real process-group runner stops sleep and its child, including TERM-resist
   const run = (helper as any).runTurn({ argv: ["/bin/sh", "-c", `trap '' TERM; sleep 300 & echo $! > '${file}'; wait`], cwd: dir, env: {}, capture: true }, abort.signal, { graceMs: 100, onSpawn: (n: number) => { pid = n; } });
   const deadline = Date.now() + 2000; while (!existsSync(file) && Date.now() < deadline) await Bun.sleep(10); expect(existsSync(file)).toBe(true);
   const child = Number(readFileSync(file, "utf8")); abort.abort(); const result = await run;
-  expect(result.stopped).toBe(true); expect(() => process.kill(pid, 0)).toThrow();
+  expect(result.stopped).toBe(true); expect(running(pid)).toBe(false);
   // macOS init may briefly retain a just-orphaned zombie; allow reaping before proving it gone.
-  let live = true; for (let i = 0; i < 100; i++) { try { process.kill(child, 0); await Bun.sleep(10); } catch { live = false; break; } }
+  let live = true; for (let i = 0; i < 100; i++) { if (running(child)) await Bun.sleep(10); else { live = false; break; } }
   expect(live).toBe(false);
  } finally { if (pid) { try { process.kill(-pid, "SIGKILL"); } catch {} } rmSync(dir, { recursive: true, force: true }); }
 }, 10000);

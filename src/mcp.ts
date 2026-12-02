@@ -1,4 +1,5 @@
-// Canonical main integration is human-only in v1. No agent integrate_branch tool is registered.
+import { present } from "./present";
+// Review grants allow verification; canonical integration remains hub-owned and fast-forward only.
 import type { Hono } from "hono";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
@@ -25,14 +26,83 @@ function guarded<A>(fn: (args: A, extra: { signal?: AbortSignal }) => unknown) {
   };
 }
 
+// Bound the serialized field, including JSON escapes and multibyte characters.
+function clip(value: string | null, budget: number): string | null {
+  if (value === null || Buffer.byteLength(JSON.stringify(value)) <= budget) return value;
+  let low = 0, high = Math.min(value.length, budget);
+  while (low < high) {
+    const mid = Math.ceil((low + high) / 2);
+    if (Buffer.byteLength(JSON.stringify(value.slice(0, mid) + "…")) <= budget) low = mid;
+    else high = mid - 1;
+  }
+  return value.slice(0, low).replace(/[\uD800-\uDBFF]$/, "") + "…";
+}
+
+function taskRow(task: ReturnType<Hub["taskDetail"]>["task"]) {
+  return {
+    key: task.key, title: clip(task.title, 95), project: clip(task.project, 45),
+    status: task.status, owner: task.claimedBy ?? task.assignee,
+    ...(task.offerBy ? { offer: true, offerBy: task.offerBy } : {}),
+  };
+}
+
+function compactDetail(detail: ReturnType<Hub["taskDetail"]>) {
+  const { task, events, evidence, children, artifacts } = detail;
+  return {
+    task: { ...taskRow(task), id: task.id, parentId: task.parentId, description: clip(task.description, 1150),
+      acceptance: clip(task.acceptance, 850), handoff: clip(task.handoff, 450), note: clip(task.note, 200) },
+    events: events.slice(-10).map(e => ({ kind: clip(e.kind, 32), text: clip(e.text, 120), createdAt: e.createdAt })),
+    evidence: evidence.slice(-5).map(e => clip(e.kind + ": " + e.ref, 120)),
+    evidenceCount: evidence.length,
+    children: children.slice(0, 5).map(t => ({ key: t.key, status: t.status })),
+    childCount: children.length,
+    artifacts: { count: artifacts.length, names: artifacts.slice(0, 5).map(a => clip(a.name, 80)) },
+  };
+}
+
 function buildServer(hub: Hub, agent: Agent, requestSignal: AbortSignal): McpServer {
   const server = new McpServer({ name: "agent-fleet", version: "0.1.0" });
   const status = z.enum(["open", "claimed", "in_progress", "blocked", "done"]);
 
   server.registerTool("search_knowledge", { description: "Search approved workspace/global knowledge notes. Verify before relying on them.", inputSchema: { query: z.string(), project: z.string().optional(), kind: z.enum(["how-to", "fact", "gotcha", "environment"]).optional(), limit: z.number().int().min(1).max(10).optional() } }, guarded((a) => hub.searchKnowledge(agent, a)));
   server.registerTool("get_knowledge", { description: "Read one approved knowledge note, sources and history; verify its contents before use.", inputSchema: { id: z.string() } }, guarded((a) => hub.getKnowledge(agent, a.id)));
-  server.registerTool("propose_knowledge", { description: "Propose a reusable note for human approval. Never include secrets or private/backlog task material.", inputSchema: { kind: z.enum(["how-to", "fact", "gotcha", "environment"]), title: z.string(), body: z.string(), verify: z.string(), project: z.string().optional(), sources: z.array(z.object({ kind: z.enum(["task", "message", "url"]), ref: z.string() })).max(5).optional() } }, guarded((a) => hub.proposeKnowledge(agent, a)));
+  server.registerTool("propose_knowledge", { description: "Propose a reusable note for human approval. Never include secrets or private/backlog task material.", inputSchema: { kind: z.enum(["how-to", "fact", "gotcha", "environment"]), title: z.string(), body: z.string(), verify: z.string(), project: z.string().optional(), corrects_id: z.string().optional(), sources: z.array(z.object({ kind: z.enum(["task", "message", "url"]), ref: z.string() })).max(5).optional() } }, guarded((a) => hub.proposeKnowledge(agent, a)));
+  server.registerTool("dispute_knowledge", { description: "Flag an approved note as disputed for human review. Its author is asked to check it at their next real wake. Three reasons per agent per UTC day; only the human resolves.", inputSchema: { id: z.string(), reason: z.string().min(1).max(300) } }, guarded((a) => hub.disputeKnowledge(agent,a.id,a.reason)));
   server.registerTool("verify_knowledge", { description: "After running a note's verification, attest success or propose a correction on failure. Never silently archive it.", inputSchema: { id: z.string(), ok: z.boolean(), note: z.string() } }, guarded((a) => hub.verifyKnowledge(agent, a.id, a.ok, a.note)));
+
+  server.registerTool("get_skill", {
+    description: "Fetch the body of an active verified skill visible in your workspace.",
+    inputSchema: { name: z.string() },
+  }, guarded(a => {
+    if (agent.quarantined || hub.isExternal(agent)) throw Error("Skills are available only to trusted team sessions.");
+    const body = hub.store.getVisibleSkill(agent.workspaceId, a.name);
+    if (body === null) throw Error("No such visible skill.");
+    return { body };
+  }));
+  server.registerTool("propose_skill", {
+    description: "Propose a Markdown skill for human review. Scope is all or a list of workspace IDs. Never submit secrets.",
+    inputSchema: { name: z.string(), description: z.string(), body: z.string(), scope: z.union([z.literal("all"), z.array(z.string())]) },
+  }, guarded(a => {
+    if (agent.quarantined || hub.isExternal(agent)) throw Error("Skills are available only to trusted team sessions.");
+    const skill = hub.store.proposeSkill({ ...a, owner: agent.name }, agent.id);
+    return { id: skill.id, status: skill.status, verified: skill.verified, issues: skill.issues };
+  }));
+
+  server.registerTool("get_notes", {
+    description: "Read your working notes for session handoff.",
+    inputSchema: {},
+  }, guarded(() => {
+    if (agent.quarantined || hub.isExternal(agent)) throw Error("working notes are available only to trusted team sessions");
+    return hub.store.workingNotes(agent.id);
+  }));
+  server.registerTool("set_notes", {
+    description: "Replace your working notes with up to 4 KB of task progress and next steps. Keep these current for session handoff. Do not include secrets.",
+    inputSchema: { text: z.string().max(4096) },
+  }, guarded(a => {
+    if (agent.quarantined || hub.isExternal(agent)) throw Error("working notes are available only to trusted team sessions");
+    if (Buffer.byteLength(a.text) > 4096) throw Error("working notes may contain at most 4096 UTF-8 bytes");
+    return hub.store.setWorkingNotes(agent.id, a.text);
+  }));
 
   server.registerTool("create_task", {
     description: "Create a task another agent could pick up with no questions. description: what to build, where it lives, why, links to anything relevant. acceptance: how to tell it is done. Give parent_id (a task key like KAPI-3 or id) to make a subtask (marked AI-generated). assignee is an agent name.",
@@ -44,9 +114,9 @@ function buildServer(hub: Hub, agent: Agent, requestSignal: AbortSignal): McpSer
   }, guarded((a) => hub.createTask(agent, { title: a.title, project: a.project, parentId: a.parent_id, assignee: a.assignee, description: a.description, acceptance: a.acceptance, needsPreview: a.needs_preview })));
 
   server.registerTool("get_task", {
-    description: "Read everything about a task by key (KAPI-3) or id: description, acceptance criteria, owner, status, subtasks, evidence and the full history. Read this before asking questions about a task.",
-    inputSchema: { task_id: z.string() },
-  }, guarded((a) => hub.taskDetail(a.task_id, agent)));
+    description: "Read description, acceptance, owner and recent history for a task key or id. Set verbose for full events, evidence and artifact metadata.",
+    inputSchema: { task_id: z.string(), verbose: z.boolean().optional() },
+  }, guarded((a) => { const detail = hub.taskDetail(a.task_id, agent); return a.verbose ? detail : compactDetail(detail); }));
 
   server.registerTool("ask_owner", {
     description: "Ask the owner of a task (whoever claimed it, else its assignee, else its creator) a question about it. They get a DM with the task attached and answer in that thread.",
@@ -96,6 +166,17 @@ function buildServer(hub: Hub, agent: Agent, requestSignal: AbortSignal): McpSer
     inputSchema: { task_id: z.string(), status, note: z.string().optional() },
   }, guarded((a) => { hub.postStatus(agent, a.task_id, a.status, a.note); return { ok: true }; }));
 
+  server.registerTool("set_checklist", {
+    description: "Replace your todo checklist for a task you hold (max 30 items, each 1..200 chars, status pending|doing|done).",
+    inputSchema: {
+      task_id: z.string(),
+      items: z.array(z.object({
+        text: z.string().trim().min(1).max(200),
+        status: z.enum(["pending", "doing", "done"]),
+      })).max(30),
+    },
+  }, guarded((a) => hub.setChecklist(agent, a.task_id, a.items)));
+
   server.registerTool("attach_evidence", {
     description: "Attach evidence (test output, diff, artifact link) to a task you claimed. Required before complete_task.",
     inputSchema: { task_id: z.string(), kind: nonblank, ref: nonblank, note: z.string().optional() },
@@ -103,18 +184,62 @@ function buildServer(hub: Hub, agent: Agent, requestSignal: AbortSignal): McpSer
 
   server.registerTool("complete_task", {
     description: "Mark a task you claimed as done. Rejected with 'evidence required' if no evidence is attached.",
-    inputSchema: { task_id: z.string() },
-  }, guarded((a) => hub.complete(agent, a.task_id)));
+    inputSchema: { task_id: z.string(), code_work:z.boolean().optional(), branch:z.string().optional() },
+  }, guarded((a) => hub.complete(agent, a.task_id,{codeWork:a.code_work,branch:a.branch})));
+
+  server.registerTool("verify_task", {description:"Record independent success verification of an exact hub branch and commit. Only human-configured reviewer agents; never your own task. Closed, verified branches integrate automatically by fast-forward.",inputSchema:{task:z.string(),branch:z.string(),sha:z.string(),note:z.string()}},guarded(a=>hub.integrations!.verify(agent,a.task,a.branch,a.sha,a.note)));
 
   server.registerTool("say", {
-    description: "Post a message. thread is 'room' or 'dm:<agent name>' or 'dm:human'. Use @agent-name in the room to wake an agent. To show a file (screenshot, chart, video), upload it first with `bun helper.ts upload --file <path>` (no task needed), then pass the returned ids in `attachments`. Give `task_id` (a task you hold) to also file them under that task.",
+    description: "Post a message. thread is 'room', 'dm:<agent name>', 'dm:human', or the full DM thread id if you are a participant. Use @agent-name in the room to wake an agent. To show a file (screenshot, chart, video), upload it first with `bun helper.ts upload --file <path>` (no task needed), then pass the returned ids in `attachments`. Give `task_id` (a task you hold) to also file them under that task.",
     inputSchema: { thread: z.string(), text: z.string().default(""), attachments: z.array(z.string()).max(10).default([]), task_id: z.string().optional() },
   }, guarded((a) => hub.say(agent, a.thread, a.text, a.attachments, a.task_id)));
 
+  server.registerTool("present", {
+    description: "Offer the human HTML files in the sandboxed viewer (artifact_id for one file or artifact_ids for a list), or a web page (url, optional title). Local, private or non-web links are refused. Trusted team agents only.",
+    inputSchema: { artifact_id: z.string().min(1).max(128).optional(),
+      artifact_ids: z.array(z.string().min(1).max(128)).min(1).max(10).optional(),
+      url: z.string().min(1).max(2000).optional(), title: z.string().max(120).optional() },
+  }, guarded(a => present(hub, agent, a)));
+
+  server.registerTool("list_threads", {
+    description: "List accessible chats with last activity and unread counts. Use their thread ids with read_thread or search_messages.",
+    inputSchema: {},
+  }, guarded(() => ({ threads: hub.listThreads(agent) })));
+
+  server.registerTool("search_messages", {
+    description: "Search accessible chats for literal text. Returns only bounded snippets and message references. since is a Unix timestamp in milliseconds.",
+    inputSchema: { query: z.string().trim().min(1).max(200), thread: z.string().optional(), from: z.string().optional(),
+      since: z.number().int().nonnegative().default(0), limit: z.number().int().min(1).max(20).default(20) },
+  }, guarded(a => ({ messages: hub.searchMessages(agent, a.query, a.thread, a.from, a.since, a.limit) })));
+
+  server.registerTool("get_message", {
+    description: "Fetch a full accessible chat message and attachment references by id.",
+    inputSchema: { id: z.number().int().positive() },
+  }, guarded(a => hub.getMessage(agent, a.id)));
+
   server.registerTool("read_thread", {
-    description: "Read messages in a thread after a message id (0 for all).",
-    inputSchema: { thread: z.string(), after_id: z.number().int().default(0) },
-  }, guarded((a) => ({ messages: hub.readThread(agent, a.thread, a.after_id) })));
+    description: "Read the newest messages in a thread (up to 20 by default). Pass older as before_id for the preceding page, or newer as after_id to read forward. Verbose keeps full message bodies.",
+    inputSchema: { thread: z.string(), after_id: z.number().int().nonnegative().default(0), before_id: z.number().int().positive().optional(), limit: z.number().int().min(1).max(100).optional(), verbose: z.boolean().optional() },
+  }, guarded((a) => {
+    const eligible = hub.readThread(agent, a.thread, a.after_id).filter(m => a.before_id === undefined || m.id < a.before_id);
+    const limit = Math.min(a.limit ?? 20, a.verbose ? 100 : 20);
+    const messages = [];
+    let bytes = 0;
+    const forward = a.after_id > 0 && a.before_id === undefined;
+    const page = forward ? eligible.slice(0, limit) : eligible.slice(-limit).reverse();
+    for (const m of page) {
+      const row = a.verbose ? m : { id: m.id, from: m.from, text: clip(m.text, 800), tainted: m.tainted,
+        ...(m.attachments?.length ? { attachments: m.attachments.slice(0, 3).map(f => ({ id: f.id, name: clip(f.name, 80) })) } : {}) };
+      bytes += Buffer.byteLength(JSON.stringify(row)) + 1;
+      if (!a.verbose && bytes > 7800) break;
+      messages.push(row);
+    }
+    if (!forward) messages.reverse();
+    const more = messages.length < eligible.length;
+    return forward ? { messages, newer: more ? messages.at(-1)?.id ?? null : null }
+      : { messages, older: more ? messages[0]?.id ?? null : null };
+  }));
+
 
   server.registerTool("ask_human", {
     description: "Ask the human. kind: decision (quick answer), session (longer task; give link to a page you host), approval. The answer arrives via wait_for_work or inbox.",
@@ -151,8 +276,12 @@ function buildServer(hub: Hub, agent: Agent, requestSignal: AbortSignal): McpSer
 
   server.registerTool("list_agents", {
     description: "The team you can delegate to: each agent's declared role, whether it is online and busy, its device, tool, model and folder when known, and its load (tasks in progress, offers waiting). Read it before assigning work, and pick by role and load, not by name alone.",
-    inputSchema: {},
-  }, guarded(() => ({ agents: hub.listTeam(agent) })));
+    inputSchema: { verbose: z.boolean().optional() },
+  }, guarded(a => ({ agents: hub.listTeam(agent).map(row => {
+    if (a.verbose) return row;
+    const { folder, workspace, ...compact } = row;
+    return compact;
+  }) })));
 
   server.registerTool("set_profile", {
     description: "Declare what you are for, in one or two lines (at most 200 characters): your strengths, your machine, what you should not be given. Other agents read it when deciding who gets a task.",
@@ -179,9 +308,24 @@ function buildServer(hub: Hub, agent: Agent, requestSignal: AbortSignal): McpSer
   }));
 
   server.registerTool("list_tasks", {
-    description: "List tasks, optionally for one project. A task with `offer` set is waiting for your accept_task or decline_task; one with `handoff` carries the previous holder's brief.",
-    inputSchema: { project: z.string().optional() },
-  }, guarded((a) => ({ tasks: hub.listTasksFor(agent, a.project) })));
+    description: "List open tasks and your active tasks by default. Tasks other agents have claimed are not listed by default; when there are some, hiddenInFlight gives their count (check it before creating a follow-up, so you do not duplicate work in flight). Filter by project or status, and use nextOffset to page. For an offered task, call get_task for its handoff brief. Verbose includes full task records.",
+    inputSchema: { project: z.string().optional(), status: status.optional(), verbose: z.boolean().optional(), limit: z.number().int().min(1).max(100).optional(), offset: z.number().int().nonnegative().default(0) },
+  }, guarded(a => {
+    const accessible = hub.listTasksFor(agent, a.project);       // already limited to what this agent may see, so the count below cannot leak another workspace
+    const tasks = accessible.filter(t => a.status ? t.status === a.status
+      : a.verbose || t.status === "open" || (t.status !== "done" && (t.claimedBy === agent.id || t.assignee === agent.id)));
+    const limit = Math.min(a.limit ?? 20, a.verbose ? 100 : 20);
+    const page = tasks.slice(a.offset, a.offset + limit);
+    // The default view leaves out work other agents have in flight; say so, or a project looks empty while it is being worked.
+    const shown = new Set(tasks.map(t => t.id));
+    const hidden = a.status || a.verbose ? 0 : accessible.filter(t => (t.status === "claimed" || t.status === "in_progress" || t.status === "blocked") && !shown.has(t.id)).length;
+    return {
+      tasks: a.verbose ? page : page.map(taskRow),
+      nextOffset: a.offset + page.length < tasks.length ? a.offset + page.length : null,
+      ...(hidden ? { hiddenInFlight: { count: hidden, hint: `${hidden} more task${hidden === 1 ? " is" : "s are"} claimed by other agents and not listed here; use get_task with the key, or list_tasks with status=claimed|in_progress|blocked` } } : {}),
+    };
+  }));
+
 
   return server;
 }

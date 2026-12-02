@@ -10,7 +10,7 @@ const [cmd, name, ...rest] = process.argv.slice(2);
 if(["seed","gc","status"].includes(cmd)){
  const dbPath=process.env.HUB_DB??"./fleet.db",store=openStore(dbPath),data=process.env.HUB_DATA_DIR??join(dirname(dbPath),"data");
  try{
-  if(cmd==="seed"){if(!name||!rest[0])throw Error("usage: admin.ts seed <project> <source-checkout>");const seeded=await seedRepo(data,name,rest[0]);store.ensureProject(name,store.defaultWorkspace().id);console.log(JSON.stringify(seeded));}
+  if(cmd==="seed"){if(!name||!rest[0])throw Error("usage: admin.ts seed <project> <source-checkout>");const seeded=await seedRepo(data,name,rest[0],store);store.ensureProject(name,store.defaultWorkspace().id);console.log(JSON.stringify(seeded));}
   else if(cmd==="status")console.log(JSON.stringify({disk:diskState(data,dbPath),repos:await listRepos(data,store)},null,2));
   else {const result=await maintainRepos(data,store,{weekly:process.argv.includes("--weekly")});for(const error of result.errors)store.addMessage({thread:"room",from:"human",text:"Repository integrity failure: "+error});console.log(JSON.stringify(result));if(result.errors.length)process.exit(1);}
   process.exit(0);

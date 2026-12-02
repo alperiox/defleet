@@ -91,6 +91,9 @@ for (const theme of ["light", "dark"]) {
   // ? opens the cheat-sheet, listing every binding; Esc closes it
   await press(page, "?");
   check("? opens the key list", await page.locator("#keysheet").isVisible());
+  const healthHelp = page.locator("#keysheet dd").filter({ hasText: "Go to Health" });
+  check("keyboard help lists g h for Health", await healthHelp.count() === 1 &&
+    (await healthHelp.evaluate((node: Element) => Array.from(node.previousElementSibling?.querySelectorAll("kbd") ?? [], key => key.textContent).join(" "))) === "g h");
   const kbds = await page.locator("#keysheet kbd").count();
   check("the key list shows the whole keymap", kbds >= 25, `${kbds} keys`);
   await press(page, "Escape");
@@ -111,7 +114,7 @@ for (const theme of ["light", "dark"]) {
   eq("a timed-out g sequence runs nothing", await hash(page), before);
 
   // tabs
-  for (const [key, want] of [["g r", "#/room"], ["g t", "#/tasks"], ["g m", "#/team"], ["g d", "#/devices"], ["g u", "#/usage"], ["g a", "#/access"], ["g c", "#/code"], ["g n", "#/inbox"]]) {
+  for (const [key, want] of [["g r", "#/room"], ["g t", "#/tasks"], ["g m", "#/team"], ["g d", "#/devices"], ["g u", "#/usage"], ["g h", "#/health"], ["g a", "#/access"], ["g c", "#/code"], ["g n", "#/inbox"]]) {
     for (const part of key.split(" ")) await press(page, part);
     eq(`"${key}" goes to ${want}`, await hash(page), want);
   }

@@ -9,6 +9,7 @@ if(!user)fail('pushes require an authenticated agent');
 const input=await Bun.stdin.text();let total=0;const seen=new Set<string>();
 for(const line of input.trim().split('\n')){
  const [old,next,ref]=line.split(' ');
+ if(ref==='refs/heads/gl'||ref?.startsWith('refs/heads/gl/'))fail('refs/heads/gl/ is reserved for upstream mirrors; the hub writes them during mirror sync');
  if(!ref?.startsWith(`refs/heads/${user}/`)||ref===`refs/heads/${user}/`)fail(`${user} may only push to refs/heads/${user}/<branch>`);
  if(next===zero)fail('branch deletes are human-only');
  if(old!==zero&&Bun.spawnSync(['git','merge-base','--is-ancestor',old,next]).exitCode)fail('force pushes refused; use a new branch after rebasing');

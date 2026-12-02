@@ -23,7 +23,12 @@ test("human uploads stream to disk and an attachment-only DM wakes its recipient
   const pulled = f.hub.pull(f.store.agentById(f.a.id)!);
   const item = pulled.items.find((i: any) => i.type === "message" && i.message.id === m.id) as any;
   expect(item.message.attachments).toEqual([expect.objectContaining({ id: art.id, name: "brief.pdf", mime: "application/pdf", size: 16 })]);
-  const downloaded = await f.req(`/agent/artifacts/${art.id}`, undefined, f.a.token);
+  const wake = buildPrompt([item], { harness: "claude", workdir: "/tmp" } as HelperConfig, null);
+  const id = Number(wake.match(/get_message (\d+)/)?.[1]);
+  const fetched = f.hub.getMessage(f.store.agentById(f.a.id)!, id);
+  expect(fetched.attachments?.[0]?.id).toBe(art.id);
+  expect(() => f.hub.getMessage(f.store.agentById(f.b.id)!, id)).toThrow("no such message");
+  const downloaded = await f.req(`/agent/artifacts/${fetched.attachments![0].id}`, undefined, f.a.token);
   expect(await downloaded.text()).toBe("%PDF-1.4\nexample");
   expect(downloaded.headers.get("content-disposition")).toStartWith("attachment;");
   expect(downloaded.headers.get("x-content-type-options")).toBe("nosniff");
@@ -78,10 +83,14 @@ test("human upload auth, configured byte/count caps, streamed overflow cleanup a
   expect(d.headers.get("content-disposition")).toStartWith("attachment;");
 });
 
-test("trusted helper prompt lists each file and exact safely quoted download command; quarantine omits it", () => {
+test("first trusted prompt lists download commands; resumed wakes use a message reference", () => {
   const cfg = { harness: "claude", workdir: "/work", agentName: "worker" } as HelperConfig;
   const msg = { type: "message", message: { id: 1, thread: "dm:a:human", from: "human", text: "read", attachments: [{ id: "abc-123", name: "brief.pdf", size: 16, mime: "application/pdf" }] } };
-  const p = buildPrompt([msg], cfg, null);
+  const p = buildPrompt([msg], cfg, "Fleet rules");
+  const resumed = buildPrompt([msg], cfg, null);
+  expect(resumed).toContain("[get_message 1]");
+  expect(resumed).toMatch(/bun '.*' download <artifact-id> --out <chosen-path>/);
+  expect(buildPrompt([msg], cfg, null)).not.toContain("brief.pdf");
   expect(p).toContain("brief.pdf"); expect(p).toContain("16 bytes"); expect(p).toContain("application/pdf");
   expect(p).toContain("download 'abc-123' --out"); expect(p).toContain("bun '"); expect(p).toContain("cannot read this format");
   expect(buildPrompt([msg], cfg, null, "quarantine")).not.toContain("brief.pdf");

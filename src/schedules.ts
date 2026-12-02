@@ -55,19 +55,43 @@ export function updateSchedule(hub:Hub,id:string,patch:SchedulePatch,now=Date.no
 }
 export function deleteSchedule(hub:Hub,id:string){if(!hub.store.scheduleById(id))throw Error('no such schedule');hub.store.db.transaction(()=>{hub.store.db.query('DELETE FROM schedule_events WHERE schedule_id=?').run(id);hub.store.db.query('DELETE FROM schedules WHERE id=?').run(id);})();hub.notify();return{ok:true};}
 function latestReply(hub:Hub,agentId:string){const thread='dm:'+['human',agentId].sort().join(':');return hub.store.db.query('SELECT id,created_at AS createdAt FROM messages WHERE sender=? AND thread=? AND tainted=0 ORDER BY id DESC LIMIT 1').get(agentId,thread) as {id:number;createdAt:number}|null;}
-export function schedulesView(hub:Hub){return hub.store.listSchedules().map(s=>{const a=hub.store.agentById(s.agentId),task=s.taskId?hub.store.getTask(s.taskId):null;return{...s,agent:a?.name.split('~revoked~')[0]??'removed',workspaceId:a?.workspaceId??null,task:task?.key??null,taskTitle:task?.title??null,lastReplyAt:latestReply(hub,s.agentId)?.createdAt??null,log:hub.store.scheduleEvents(s.id)};});}
+function archivedSchedule(hub: Hub, schedule: Schedule) {
+ const task = schedule.taskId ? hub.store.getTask(schedule.taskId) : null;
+ return hub.store.archivedAgent(schedule.agentId) || !!task && hub.store.archivedProject(task.project);
+}
+export function schedulesView(hub:Hub){return hub.store.listSchedules().filter(s=>!archivedSchedule(hub,s)).map(s=>{const a=hub.store.agentById(s.agentId),task=s.taskId?hub.store.getTask(s.taskId):null;return{...s,agent:a?.name.split('~revoked~')[0]??'removed',workspaceId:a?.workspaceId??null,task:task?.key??null,taskTitle:task?.title??null,lastReplyAt:latestReply(hub,s.agentId)?.createdAt??null,log:hub.store.scheduleEvents(s.id)};});}
 /** One synchronous transaction advances all due rows from now. Restart/downtime never replays elapsed intervals. */
 export function tickSchedules(hub:Hub,now=Date.now()){
  let changed=false;
  hub.store.db.transaction(()=>{
   for(const s of hub.store.listSchedules()){
+   if(archivedSchedule(hub,s))continue;
    const stop=unavailable(hub,s,now);
-   if(stop){if(s.stoppedReason!==stop||s.active){hub.store.db.query('UPDATE schedules SET active=0,stopped_reason=? WHERE id=?').run(stop,s.id);log(hub,s.id,now,'stopped ('+stop+')');changed=true;}continue;}
+   if(stop){
+    if(s.stoppedReason!==stop||s.active){
+      hub.store.db.query('UPDATE schedules SET active=0,stopped_reason=? WHERE id=?').run(stop,s.id);
+      log(hub,s.id,now,'stopped ('+stop+')');
+      changed=true;
+      hub.dispatchPush({
+        kind: "schedule",
+        schedule: { id: s.id, name: `Check-in ${s.id.slice(0, 8)}`, status: "failed", error: stop }
+      });
+    }
+    continue;
+   }
    if(!s.active||s.nextRun>now)continue;
    changed=true;hub.store.db.query('UPDATE schedules SET next_run=? WHERE id=?').run(now+s.everyMinutes*MINUTE,s.id);
    const a=activeAgent(hub,s.agentId,now)!,reply=latestReply(hub,a.id);
    const pending=hub.store.db.query('SELECT message_id AS id FROM checkin_pending WHERE agent_id=?').get(a.id) as {id:number}|null;
-   if(now-a.lastSeen>=ONLINE||a.lastSeen===0){hub.store.db.query('UPDATE schedules SET missed_count=missed_count+1 WHERE id=?').run(s.id);log(hub,s.id,now,'missed (agent offline)');continue;}
+   if(now-a.lastSeen>=ONLINE||a.lastSeen===0){
+    hub.store.db.query('UPDATE schedules SET missed_count=missed_count+1 WHERE id=?').run(s.id);
+    log(hub,s.id,now,'missed (agent offline)');
+    hub.dispatchPush({
+      kind: "schedule",
+      schedule: { id: s.id, name: `${a.name} check-in`, status: "missed", error: "agent offline", workspaceId: a.workspaceId }
+    });
+    continue;
+   }
    if(pending&&(!reply||reply.id<pending.id)){log(hub,s.id,now,'coalesced (unanswered check-in pending)');continue;}
    if(pending)hub.store.db.query('DELETE FROM checkin_pending WHERE agent_id=?').run(a.id);
    if(reply&&reply.createdAt>=now-s.everyMinutes*MINUTE/2){log(hub,s.id,now,'skipped (agent replied recently)');continue;}

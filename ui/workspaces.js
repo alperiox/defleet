@@ -2,7 +2,7 @@
 // The page owns the DOM; this file decides what a route means and which updates belong to which workspace.
 
 /** Views that exist in every workspace and never need the route to change when the workspace does. */
-export const UNIVERSAL_VIEWS = new Set(["inbox", "room", "tasks", "team", "devices", "usage", "access", "code", "settings", "knowledge", "activity"]);
+export const UNIVERSAL_VIEWS = new Set(["inbox", "room", "tasks", "team", "devices", "usage", "access", "code", "settings", "knowledge", "skills", "activity", "voice", "health"]);
 
 /**
  * Why the current route cannot be shown in this workspace, or null when it can.

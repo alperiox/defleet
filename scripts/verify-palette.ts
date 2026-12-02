@@ -55,9 +55,32 @@ async function press(page: any, key: string) { await page.keyboard.press(key); a
 
 // ":" and Ctrl+K both open the typed panel; Esc closes it.
 async function openPalette(page: any) {
-  await press(page, ":");
-  await page.locator("#palette").waitFor({ state: "visible" });
+  // ":" is a Normal-mode key. A previous Escape may still be in flight on a loaded machine, so make the precondition
+  // explicit instead of relying on the timing of the last key.
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur?.());
+    await press(page, ":");
+    try {
+      await page.locator("#palette").waitFor({ state: "visible", timeout: 3000 });
+      return;
+    } catch {
+      if (attempt === 2) {
+        const diag = await page.evaluate(() => ({
+          hash: location.hash,
+          active: (document.activeElement as HTMLElement)?.tagName,
+          insert: !!(document.activeElement as HTMLElement)?.matches?.("input,textarea,select,[contenteditable]"),
+          palette: document.querySelectorAll("#palette").length,
+        }));
+        throw new Error(`the palette did not open after two real key presses: ${JSON.stringify(diag)}`);
+      }
+      // A synthetic key press can be dropped while a loaded renderer is busy; re-deliver the real key once, after the
+      // page has acknowledged the previous frame. A real handler bug still fails on the second attempt.
+      await page.waitForTimeout(250);
+    }
+  }
 }
+const waitHash = (page: any, hash: string) => page.waitForFunction((want: string) => location.hash === want, hash, { timeout: 5000 });
+const waitHashPrefix = (page: any, prefix: string) => page.waitForFunction((want: string) => location.hash.startsWith(want), prefix, { timeout: 5000 });
 async function closePalette(page: any) {
   await press(page, "Escape");
   await page.waitForTimeout(40);
@@ -93,29 +116,34 @@ for (const theme of ["light", "dark"]) {
   // arrows and Ctrl+N / Ctrl+P move the pick over the whole (unfiltered) list
   const pickIndex = `document.querySelector("#palette-results button.on")?.id || "none"`;
   eq("the first result is highlighted", await page.evaluate(pickIndex), "pal-opt-0");
+  const pickIs = (id: string) => page.waitForFunction((want: string) => document.querySelector("#palette-results button.on")?.id === want, id, { timeout: 5000 });
   await page.keyboard.press("ArrowDown");
-  await page.waitForTimeout(30);
+  await pickIs("pal-opt-1");
   eq("ArrowDown moves the highlight", await page.evaluate(pickIndex), "pal-opt-1");
   await page.keyboard.press("ArrowUp");
-  await page.waitForTimeout(30);
+  await pickIs("pal-opt-0");
   eq("ArrowUp moves it back", await page.evaluate(pickIndex), "pal-opt-0");
   await page.keyboard.press("Control+n");
-  await page.waitForTimeout(30);
+  await pickIs("pal-opt-1");
   eq("Ctrl+N moves the highlight", await page.evaluate(pickIndex), "pal-opt-1");
   await page.keyboard.press("Control+p");
-  await page.waitForTimeout(30);
+  await pickIs("pal-opt-0");
   eq("Ctrl+P moves it back", await page.evaluate(pickIndex), "pal-opt-0");
 
   // the results ranked for a typed name: the agent tops the list; this is the palette preview shot.
   // Clipped to the panel: headless Chromium painted the shrunken panel layer with light colors in
   // whole-viewport captures, while its own raster is correct — the clip keeps the capture honest.
   await page.keyboard.type("beta");
-  await page.waitForTimeout(30);
+  await page.waitForFunction(() => {
+    const b = document.querySelector("#palette-results button");
+    return !!b && /beta/.test(b.textContent || "") && /open DM/.test(b.textContent || "");
+  }, null, { timeout: 5000 });
   const topRow = await pickedRow(page);
   check("typing a name ranks the agent first", !!topRow && topRow.includes("beta") && topRow.includes("open DM"), String(topRow).slice(0, 80));
   const panelBox = await page.locator(".palette-panel").boundingBox();
   await page.screenshot({ path: `${output}/${theme}-1440-palette.png`, clip: { x: panelBox!.x - 10, y: panelBox!.y - 10, width: panelBox!.width + 20, height: Math.min(panelBox!.height + 20, 500) } });
   await press(page, "Enter");
+  await waitHash(page, "#/dm/beta");
   eq("a bare name opens the DM", await hash(page), "#/dm/beta");
   await closePalette(page);
 
@@ -126,7 +154,7 @@ for (const theme of ["light", "dark"]) {
 
   // ":" typed in the composer is text, never the palette
   await page.goto("http://fleet.test/?token=preview-only#/dm/alpha");
-  await page.waitForTimeout(80);
+  await page.locator("#compose").waitFor();
   await press(page, "i");
   await page.keyboard.type("see: beta");
   eq("':' inside the composer opens nothing", await page.locator("#palette").count(), 0);
@@ -137,26 +165,26 @@ for (const theme of ["light", "dark"]) {
   await openPalette(page);
   await page.keyboard.type(":agent beta");
   await press(page, "Enter");
-  await page.waitForTimeout(60);
+  await waitHash(page, "#/dm/beta");
   eq("':agent beta' opens beta's DM", await hash(page), "#/dm/beta");
 
   // a workspace: ":ws acme" switches, ":ws default" returns
   await openPalette(page);
   await page.keyboard.type(":ws acme");
   await press(page, "Enter");
-  await page.waitForTimeout(60);
+  await page.waitForFunction(() => (document.getElementById("wsSelect") as HTMLSelectElement).value !== "default", null, { timeout: 5000 });
   check("':ws acme' switched workspace", (await page.evaluate(() => (document.getElementById("wsSelect") as HTMLSelectElement).value)) !== "default", "left default");
   await openPalette(page);
   await page.keyboard.type(":ws default");
   await press(page, "Enter");
-  await page.waitForTimeout(60);
+  await page.waitForFunction(() => (document.getElementById("wsSelect") as HTMLSelectElement).value === "default", null, { timeout: 5000 });
   eq("':ws default' switched back", await page.evaluate(() => (document.getElementById("wsSelect") as HTMLSelectElement).value), "default");
 
   // ":task <KEY>" opens the task even with a fragment of the key
   await openPalette(page);
   await page.keyboard.type(":task " + data.taskKeys[1].slice(-1));
   await press(page, "Enter");
-  await page.waitForTimeout(80);
+  await waitHashPrefix(page, "#/task/");
   check("':task <KEY>' opens the task", (await hash(page)).startsWith("#/task/"), await hash(page));
   await press(page, "Escape");
 
@@ -164,19 +192,19 @@ for (const theme of ["light", "dark"]) {
   await openPalette(page);
   await page.keyboard.type("usage");
   await press(page, "Enter");
-  await page.waitForTimeout(60);
+  await waitHash(page, "#/usage");
   eq("':usage' goes to the Usage tab", await hash(page), "#/usage");
   await openPalette(page);
   await page.keyboard.type(":tab tasks");
   await press(page, "Enter");
-  await page.waitForTimeout(60);
+  await waitHash(page, "#/tasks");
   eq("':tab tasks' goes to Tasks", await hash(page), "#/tasks");
 
   // ":help" runs the keymap action: the cheat sheet opens from the palette
   await openPalette(page);
   await page.keyboard.type("help");
   await press(page, "Enter");
-  await page.waitForTimeout(60);
+  await page.locator("#keysheet").waitFor({ state: "visible", timeout: 5000 });
   check("a keymap action runs from the palette", await page.locator("#keysheet").isVisible());
   await press(page, "Escape");
   await page.waitForTimeout(40);
@@ -193,14 +221,18 @@ for (const theme of ["light", "dark"]) {
   await openPalette(page);
   await page.keyboard.type(":tab settings");
   await press(page, "Enter");
-  await page.waitForTimeout(80);
+  await waitHash(page, "#/settings");
   eq("':tab settings' opens the Settings tab", await hash(page), "#/settings");
   const row = page.locator('[data-setrow="list-down"]');
   await row.waitFor();
   await row.getByRole("button", { name: "Rebind" }).click();
   await row.getByRole("button", { name: "Listening" }).waitFor();
   await press(page, "z");
-  await page.waitForTimeout(1150);                       // no second press: the single key binds after one second
+  // No second press: the single key binds when the one-second sequence window closes. Wait for the row, not for a clock.
+  await page.waitForFunction(() => {
+    const row = document.querySelector('[data-setrow="list-down"]');
+    return row ? [...row.querySelectorAll("kbd")].map((k) => k.textContent).join() === "z" : false;
+  }, null, { timeout: 5000 });
   eq("the row shows the new key", await settingsKbd(page, "list-down"), ["z"]);
   check("the note says the rebind was saved", (await page.locator(".set-note").innerText()).includes("is now z"), await page.locator(".set-note").innerText());
 
@@ -208,7 +240,7 @@ for (const theme of ["light", "dark"]) {
   await page.reload();
   await page.locator("#nav").waitFor();
   await page.evaluate(() => { location.hash = "#/inbox"; });
-  await page.waitForTimeout(80);
+  await page.locator("#reqBox .card.req").first().waitFor({ timeout: 5000 });
   await press(page, "j");
   eq("j does nothing after the rebind", await sel(page), null);
   await press(page, "z");
@@ -222,7 +254,11 @@ for (const theme of ["light", "dark"]) {
   await clashRow.getByRole("button", { name: "Rebind" }).click();
   await clashRow.getByRole("button", { name: "Listening" }).waitFor();
   await press(page, "z");   // z already belongs to "Select the next item"
-  await page.waitForTimeout(1150);
+  await page.waitForFunction(() => {
+    const row = document.querySelector('[data-setrow="list-up"]');
+    const m = row?.querySelector(".err");
+    return !!m && /belongs to/.test(m.textContent || "");
+  }, null, { timeout: 5000 });
   const msg = await settingsMsg(page, "list-up");
   check("a conflicting rebind is refused with the owner named", msg.includes("z belongs to") && msg.includes("Select the next item"), msg);
   eq("the refused row keeps its key", await settingsKbd(page, "list-up"), ["k"]);
@@ -244,7 +280,10 @@ for (const theme of ["light", "dark"]) {
   // reset the binding: j comes back
   const downRow = page.locator('[data-setrow="list-down"]');
   await downRow.getByRole("button", { name: "Reset" }).click();
-  await page.waitForTimeout(60);
+  await page.waitForFunction(() => {
+    const row = document.querySelector('[data-setrow="list-down"]');
+    return row ? [...row.querySelectorAll("kbd")].map((k) => k.textContent).join() === "j" : false;
+  }, null, { timeout: 5000 });
   eq("reset puts j back", await settingsKbd(page, "list-down"), ["j"]);
   check("the reset note says so", (await page.locator(".set-note").innerText()).includes("back on j"), await page.locator(".set-note").innerText());
   await page.evaluate(() => { location.hash = "#/inbox"; });
